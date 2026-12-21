@@ -21,11 +21,11 @@ import {
   Volume2,
 } from 'lucide-react';
 import { FoundUserSummary } from '../lib/firestoreActions';
+import { DEFAULT_COSMETICS, EquippedCosmetics } from '../lib/preferences';
 import {
   formatRemainingTime,
   NitroGrantDoc,
   QUEST_DEFINITIONS,
-  SHOP_ITEMS,
   ShopCategory,
   UserRewardsDoc,
 } from '../lib/shopCatalog';
@@ -38,6 +38,7 @@ import {
 import { Avatar } from './Avatar';
 import { HomeSection } from './DmSidebar';
 import { MajlisEmojiGlyph } from './MessageContent';
+import { ShopView } from './ShopView';
 
 interface FriendsHomeProps {
   section: HomeSection;
@@ -56,7 +57,9 @@ interface FriendsHomeProps {
   onOpenCreateServer: () => void;
   onOpenProfileSettings: () => void;
   onBuyShopItem: (itemId: string) => Promise<void>;
-  onEquipShopItem: (itemId: string, category: ShopCategory) => Promise<void>;
+  onEquipShopItem: (itemId: string, category: ShopCategory, variant?: string) => Promise<void>;
+  onUnequipCosmetic?: (kind: 'decoration' | 'nameplate' | 'effect') => void;
+  cosmetics?: EquippedCosmetics;
   onClaimQuest: (questId: string) => Promise<void>;
   onGrantNitro: (targetUid: string, active: boolean, durationMs: number) => Promise<void>;
   onOpenShop: () => void;
@@ -77,6 +80,8 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
   onStartDm,
   onBuyShopItem,
   onEquipShopItem,
+  onUnequipCosmetic = () => {},
+  cosmetics = DEFAULT_COSMETICS,
   onClaimQuest,
   onGrantNitro,
   onOpenShop,
@@ -86,10 +91,6 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
   const [searching, setSearching] = useState(false);
   const [foundUser, setFoundUser] = useState<FoundUserSummary | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
-
-  // Shop state
-  const [shopFilter, setShopFilter] = useState<'all' | ShopCategory>('all');
-  const [shopBusyId, setShopBusyId] = useState<string | null>(null);
 
   // Quest state
   const [claimingId, setClaimingId] = useState<string | null>(null);
@@ -400,190 +401,17 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
     );
   }
 
-  // ==================== SHOP SECTION (THEMES, ICONS & EXCLUSIVE EMOJIS) ====================
+  // ==================== SHOP SECTION (DISCORD-STYLE SHOWCASE) ====================
   if (section === 'shop') {
-    const filteredItems =
-      shopFilter === 'all' ? SHOP_ITEMS : SHOP_ITEMS.filter((i) => i.category === shopFilter);
-
     return (
-      <div className="flex min-w-0 flex-1 flex-col bg-[#1a1a1e]">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] px-5">
-          <div className="flex items-center gap-2.5">
-            <Store className="h-5 w-5 text-[#f2f3f5]" />
-            <h1 className="font-display text-[15px] font-bold text-[#f2f3f5]">متجر مجلس</h1>
-          </div>
-          <div className="inline-flex items-center gap-1.5 rounded-lg bg-[#202024] px-3 py-1 text-xs font-bold text-amber-400">
-            <Coins className="h-3.5 w-3.5" />
-            <span className="tabular-nums">{rewards.coins} كوينز</span>
-          </div>
-        </header>
-
-        <div className="custom-scroll flex-1 overflow-y-auto p-6">
-          <div className="mx-auto max-w-4xl">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-gradient-to-l from-[#2b1f44]/60 to-[#202024] p-4">
-              <div>
-                <h2 className="font-display text-base font-bold text-white">
-                  هدايا المتجر: خلفيات، أيقونات، وإيموجيات مجلس الخاصة
-                </h2>
-                <p className="mt-1 text-xs text-[#b5bac1]">
-                  أنجز المهام لتحصل على الكوينز واشترِ الخلفيات والأيقونات وإيموجيات الرسائل (الإيموجيات الخارجية من لوحة المفاتيح ممنوعة).
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    { key: 'all', label: 'الكل' },
-                    { key: 'theme', label: 'الخلفيات' },
-                    { key: 'badge', label: 'الأيقونات' },
-                    { key: 'emoji', label: 'الإيموجيات' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setShopFilter(tab.key)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      shopFilter === tab.key
-                        ? 'bg-[#5865f2] text-white'
-                        : 'bg-[#121214] text-[#949ba4] hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredItems.map((item) => {
-                const owned = item.freeStarter || rewards.ownedItems.includes(item.id);
-                const equipped =
-                  (item.category === 'theme' && rewards.equippedTheme === item.id) ||
-                  (item.category === 'badge' && rewards.equippedBadge === item.id);
-                const canAfford = rewards.coins >= item.price;
-                const busy = shopBusyId === item.id;
-
-                return (
-                  <div
-                    key={item.id}
-                    className="flex flex-col justify-between rounded-2xl border border-white/[0.07] bg-[#202024] p-4 transition-colors hover:border-white/[0.15]"
-                  >
-                    <div>
-                      {/* Preview */}
-                      <div
-                        className={`mb-3 flex h-24 items-center justify-center rounded-xl border border-white/[0.06] ${
-                          item.category === 'theme' && item.previewBg
-                            ? item.previewBg
-                            : 'bg-[#121214]'
-                        }`}
-                      >
-                        {item.category === 'theme' && (
-                          <span className="rounded-lg bg-black/50 px-3 py-1 text-xs font-semibold text-white">
-                            معاينة الخلفية
-                          </span>
-                        )}
-                        {item.category === 'badge' && (
-                          <div
-                            style={{
-                              borderColor: `${item.color}66`,
-                              backgroundColor: `${item.color}20`,
-                              color: item.color,
-                            }}
-                            className="flex h-12 w-12 items-center justify-center rounded-2xl border"
-                          >
-                            <MajlisEmojiGlyph id={item.id} className="h-6 w-6" />
-                          </div>
-                        )}
-                        {item.category === 'emoji' && (
-                          <span
-                            style={{
-                              borderColor: `${item.color}66`,
-                              backgroundColor: `${item.color}22`,
-                              color: item.color,
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-sm font-bold"
-                          >
-                            <MajlisEmojiGlyph id={item.id} className="h-4 w-4" />
-                            <span>{item.shortLabel || item.name}</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-sm font-bold text-white">{item.name}</h3>
-                        <span className="shrink-0 rounded-md bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold text-[#b5bac1]">
-                          {item.category === 'theme'
-                            ? 'خلفية'
-                            : item.category === 'badge'
-                              ? 'أيقونة'
-                              : 'إيموجي'}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs leading-5 text-[#949ba4]">{item.description}</p>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-400">
-                        {item.price === 0 ? (
-                          <span className="text-[#23a55a]">مجاني</span>
-                        ) : (
-                          <>
-                            <Coins className="h-3.5 w-3.5" />
-                            <span className="tabular-nums">{item.price}</span>
-                          </>
-                        )}
-                      </span>
-
-                      {!owned ? (
-                        <button
-                          type="button"
-                          disabled={busy || !canAfford}
-                          onClick={async () => {
-                            setShopBusyId(item.id);
-                            try {
-                              await onBuyShopItem(item.id);
-                            } finally {
-                              setShopBusyId(null);
-                            }
-                          }}
-                          className="rounded-lg bg-[#5865f2] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#4752c4] disabled:cursor-not-allowed disabled:bg-[#2a2a2f] disabled:text-[#72767d]"
-                        >
-                          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'شراء'}
-                        </button>
-                      ) : item.category === 'emoji' ? (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-[#23a55a]/15 px-3 py-1 text-xs font-semibold text-[#23a55a]">
-                          <Check className="h-3.5 w-3.5" />
-                          <span>مملوك</span>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busy || equipped}
-                          onClick={async () => {
-                            setShopBusyId(item.id);
-                            try {
-                              await onEquipShopItem(item.id, item.category);
-                            } finally {
-                              setShopBusyId(null);
-                            }
-                          }}
-                          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                            equipped
-                              ? 'bg-[#23a55a]/20 text-[#23a55a]'
-                              : 'bg-[#2a2a2f] text-white hover:bg-[#5865f2]'
-                          }`}
-                        >
-                          {equipped ? 'مفعّل' : 'استخدام'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
+      <ShopView
+        profile={profile}
+        rewards={rewards}
+        cosmetics={cosmetics}
+        onBuyShopItem={onBuyShopItem}
+        onEquipShopItem={onEquipShopItem}
+        onUnequipCosmetic={onUnequipCosmetic}
+      />
     );
   }
 

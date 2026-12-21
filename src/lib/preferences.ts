@@ -229,3 +229,42 @@ export function getGiftMeta(kind: GiftKind): { title: string; subtitle: string; 
   }
   return { title: 'هدية نيترو 5 دقائق', subtitle: 'بث شاشة بجودة 1080p لمدة 5 دقائق', minutes: 5, coins: 0 };
 }
+
+// ==================== Equipped Shop Cosmetics ====================
+export interface EquippedCosmetics {
+  decorationId: string;
+  decorationVariant: string;
+  nameplateId: string;
+  effectId: string;
+}
+
+export const DEFAULT_COSMETICS: EquippedCosmetics = {
+  decorationId: '',
+  decorationVariant: '',
+  nameplateId: '',
+  effectId: '',
+};
+
+const COSMETICS_KEY_PREFIX = 'majlis_equipped_cosmetics_v1_';
+
+export function loadEquippedCosmetics(uid: string): EquippedCosmetics {
+  if (typeof window === 'undefined' || !uid) return DEFAULT_COSMETICS;
+  try {
+    const raw = window.localStorage.getItem(`${COSMETICS_KEY_PREFIX}${uid}`);
+    if (!raw) return DEFAULT_COSMETICS;
+    const parsed = JSON.parse(raw) as Partial<EquippedCosmetics>;
+    return { ...DEFAULT_COSMETICS, ...parsed };
+  } catch {
+    return DEFAULT_COSMETICS;
+  }
+}
+
+export function saveEquippedCosmetics(uid: string, cosmetics: EquippedCosmetics): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.setItem(`${COSMETICS_KEY_PREFIX}${uid}`, JSON.stringify(cosmetics));
+  } catch {
+    // Ignore storage error
+  }
+}
+

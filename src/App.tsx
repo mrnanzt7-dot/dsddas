@@ -20,11 +20,12 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { HelpCircle, Inbox, Link2, MessageCircle, Plus, Sparkles, Store, Trophy, UserPlus, Users } from 'lucide-react';
+import { Compass, HelpCircle, Inbox, Link2, MessageCircle, Plus, Sparkles, Store, Trophy, UserPlus, Users } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { ChannelSidebar } from './components/ChannelSidebar';
 import { ChatArea } from './components/ChatArea';
+import { DiscoverView } from './components/DiscoverView';
 import { DmChatArea } from './components/DmChatArea';
 import { DmSidebar, HomeSection } from './components/DmSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -96,12 +97,16 @@ import {
   AppPreferences,
   applyPreferencesToDocument,
   createGiftToken,
+  DEFAULT_COSMETICS,
+  EquippedCosmetics,
   getGiftMeta,
   GiftKind,
   InventoryGift,
+  loadEquippedCosmetics,
   loadGiftInventory,
   loadPreferences,
   markGiftCodeClaimed,
+  saveEquippedCosmetics,
   saveGiftInventory,
   savePreferences,
 } from './lib/preferences';
@@ -199,7 +204,7 @@ function MajlisApp() {
 
   const [joinedServers, setJoinedServers] = useState<JoinedServerRef[]>([]);
   const [joinedLoaded, setJoinedLoaded] = useState(false);
-  const [activeView, setActiveView] = useState<'dm' | 'server'>('dm');
+  const [activeView, setActiveView] = useState<'dm' | 'server' | 'discover'>('dm');
   const [homeSection, setHomeSection] = useState<HomeSection>('friends');
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [activeServer, setActiveServer] = useState<ServerDoc | null>(null);
@@ -236,6 +241,7 @@ function MajlisApp() {
   const [toast, setToast] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<AppPreferences>(() => loadPreferences());
   const [inventoryGifts, setInventoryGifts] = useState<InventoryGift[]>([]);
+  const [cosmetics, setCosmetics] = useState<EquippedCosmetics>(DEFAULT_COSMETICS);
 
   // Refs for Web Audio microphone analysis, notifications & Phone Auth
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -334,15 +340,17 @@ function MajlisApp() {
     return unsub;
   }, [authReady, uid]);
 
-  // Load gift inventory whenever user changes
+  // Load gift inventory & equipped cosmetics whenever user changes
   useEffect(() => {
     if (!uid) {
       setInventoryGifts([]);
+      setCosmetics(DEFAULT_COSMETICS);
       dmThreadsInitRef.current = false;
       dmLastTsMapRef.current = {};
       return;
     }
     setInventoryGifts(loadGiftInventory(uid));
+    setCosmetics(loadEquippedCosmetics(uid));
   }, [uid]);
 
   // Subscribe to DM threads (+ desktop notifications / chime on newly arriving messages)
@@ -1269,27 +1277,75 @@ function MajlisApp() {
       showToast('رصيدك من الكوينز غير كافٍ — أنجز المهام لتحصل على المزيد!');
       return;
     }
+    const grants = [itemId, ...(item.bundleItems || [])];
+    const mergedOwned = Array.from(new Set([...rewards.ownedItems, ...grants])).slice(0, 60);
     const next: UserRewardsDoc = {
       ...rewards,
       coins: rewards.coins - item.price,
-      ownedItems: [...rewards.ownedItems, itemId],
+      ownedItems: mergedOwned,
     };
     setRewards(next);
     await saveUserRewards(next);
     showToast(`تم شراء «${item.name}» بنجاح!`);
   };
 
-  const handleEquipShopItem = async (itemId: string, category: ShopCategory) => {
+  const handleEquipShopItem = async (itemId: string, category: ShopCategory, variant?: string) => {
     if (!uid) return;
-    const next: UserRewardsDoc = {
-      ...rewards,
-      equippedTheme: category === 'theme' ? itemId : rewards.equippedTheme,
-      equippedBadge: category === 'badge' ? itemId : rewards.equippedBadge,
-    };
-    setRewards(next);
-    await saveUserRewards(next);
-    showToast('تم التفعيل بنجاح!');
+    if (category === 'theme' || category === 'badge') {
+      const next: UserRewardsDoc = {
+        ...rewards,
+        equippedTheme: category === 'theme' ? itemId : rewards.equippedTheme,
+        equippedBadge: category === 'badge' ? itemId : rewards.equippedBadge,
+      };
+      setRewards(next);
+      await saveUserRewards(next);
+      showToast('تم التفعيل بنجاح!');
+      return;
+    }
+
+    let nextCosmetics: EquippedCosmetics = { ...cosmetics };
+    if (category === 'decoration') {
+      nextCosmetics.decorationId = itemId;
+      nextCosmetics.decorationVariant = variant || '';
+    } else if (category === 'nameplate') {
+      nextCosmetics.nameplateId = itemId;
+    } else if (category === 'effect') {
+      nextCosmetics.effectId = itemId;
+    } else if (category === 'bundle') {
+      const bundle = SHOP_ITEMS.find((i) => i.id === itemId);
+      for (const pieceId of bundle?.bundleItems || []) {
+        if (pieceId.startsWith('deco_')) {
+          nextCosmetics.decorationId = pieceId;
+          nextCosmetics.decorationVariant = '';
+        } else if (pieceId.startsWith('plate_')) {
+          nextCosmetics.nameplateId = pieceId;
+        } else if (pieceId.startsWith('effect_')) {
+          nextCosmetics.effectId = pieceId;
+        }
+      }
+    }
+    setCosmetics(nextCosmetics);
+    saveEquippedCosmetics(uid, nextCosmetics);
+    showToast('تم لبس الزينة وتفعيلها بنجاح!');
   };
+
+  const handleUnequipCosmetic = (kind: 'decoration' | 'nameplate' | 'effect') => {
+    if (!uid) return;
+    const nextCosmetics: EquippedCosmetics = {
+      ...cosmetics,
+      ...(kind === 'decoration' ? { decorationId: '', decorationVariant: '' } : {}),
+      ...(kind === 'nameplate' ? { nameplateId: '' } : {}),
+      ...(kind === 'effect' ? { effectId: '' } : {}),
+    };
+    setCosmetics(nextCosmetics);
+    saveEquippedCosmetics(uid, nextCosmetics);
+    showToast('تمت إزالة الزينة.');
+  };
+
+  const equippedNameplateBgClass = useMemo(
+    () => SHOP_ITEMS.find((i) => i.id === cosmetics.nameplateId)?.previewBg || '',
+    [cosmetics.nameplateId]
+  );
 
   const handleClaimQuest = async (questId: string) => {
     if (!uid) return;
@@ -1479,32 +1535,36 @@ function MajlisApp() {
   }
 
   const topBarTitle =
-    activeView === 'server'
-      ? activeServer?.name || 'السيرفر'
-      : activeDmThread
-        ? activeDmThread.userAId === profile.uid
-          ? activeDmThread.userBName
-          : activeDmThread.userAName
-        : homeSection === 'nitro'
-          ? tr(prefs.language, 'nitro')
-          : homeSection === 'shop'
-            ? tr(prefs.language, 'shop')
-            : homeSection === 'quests'
-              ? tr(prefs.language, 'quests')
-              : tr(prefs.language, 'friends');
+    activeView === 'discover'
+      ? 'استكشاف'
+      : activeView === 'server'
+        ? activeServer?.name || 'السيرفر'
+        : activeDmThread
+          ? activeDmThread.userAId === profile.uid
+            ? activeDmThread.userBName
+            : activeDmThread.userAName
+          : homeSection === 'nitro'
+            ? tr(prefs.language, 'nitro')
+            : homeSection === 'shop'
+              ? tr(prefs.language, 'shop')
+              : homeSection === 'quests'
+                ? tr(prefs.language, 'quests')
+                : tr(prefs.language, 'friends');
 
   const TopBarIcon =
-    activeView === 'server'
-      ? MessageCircle
-      : activeDmThread
+    activeView === 'discover'
+      ? Compass
+      : activeView === 'server'
         ? MessageCircle
-        : homeSection === 'nitro'
-          ? Sparkles
-          : homeSection === 'shop'
-            ? Store
-            : homeSection === 'quests'
-              ? Trophy
-              : Users;
+        : activeDmThread
+          ? MessageCircle
+          : homeSection === 'nitro'
+            ? Sparkles
+            : homeSection === 'shop'
+              ? Store
+              : homeSection === 'quests'
+                ? Trophy
+                : Users;
 
   return (
     <div
@@ -1578,13 +1638,39 @@ function MajlisApp() {
             setActiveView('server');
           }}
           onOpenCreateServer={() => setModal({ type: 'createServer' })}
-          onOpenDiscover={() => setModal({ type: 'discover' })}
+          onOpenDiscover={() => setActiveView('discover')}
           onOpenJoinInvite={() => setModal({ type: 'joinInvite' })}
         />
       )}
 
-      {/* 2. Secondary Sidebar (Channels or DMs) */}
-      {theaterMode ? null : activeView === 'dm' ? (
+      {/* 2. Secondary Sidebar (Channels or DMs) & Main Discover View */}
+      {theaterMode ? null : activeView === 'discover' ? (
+        <DiscoverView
+          profile={profile}
+          joinedIds={new Set(joinedServers.map((s) => s.serverId))}
+          muted={muted}
+          deafened={deafened}
+          decorationId={cosmetics.decorationId}
+          decorationVariant={cosmetics.decorationVariant}
+          nameplateBgClass={equippedNameplateBgClass}
+          onLoadServers={listPublicServers}
+          onJoinServer={handleJoinPublicServer}
+          onOpenServer={(srvId) => {
+            setActiveServerId(srvId);
+            setActiveView('server');
+          }}
+          onCreateFromTemplate={handleCreateServer}
+          onOpenCreateServer={() => setModal({ type: 'createServer' })}
+          onOpenHomeSection={(sec) => {
+            setActiveDmThreadId(null);
+            setHomeSection(sec);
+            setActiveView('dm');
+          }}
+          onToggleMute={handleToggleMute}
+          onToggleDeafen={handleToggleDeafen}
+          onOpenProfileSettings={() => setModal({ type: 'profileSettings' })}
+        />
+      ) : activeView === 'dm' ? (
         <DmSidebar
           profile={profile}
           threads={dmThreads}
@@ -1593,6 +1679,9 @@ function MajlisApp() {
           muted={muted}
           deafened={deafened}
           lang={prefs.language}
+          decorationId={cosmetics.decorationId}
+          decorationVariant={cosmetics.decorationVariant}
+          nameplateBgClass={equippedNameplateBgClass}
           onSelectHomeSection={(sec) => {
             setActiveDmThreadId(null);
             setHomeSection(sec);
@@ -1692,7 +1781,7 @@ function MajlisApp() {
       )}
 
       {/* 3. Main Canvas */}
-      {activeView === 'dm' ? (
+      {activeView === 'discover' ? null : activeView === 'dm' ? (
         activeDmThread ? (
           <DmChatArea
             thread={activeDmThread}
@@ -1746,6 +1835,8 @@ function MajlisApp() {
             onOpenProfileSettings={() => setModal({ type: 'profileSettings' })}
             onBuyShopItem={handleBuyShopItem}
             onEquipShopItem={handleEquipShopItem}
+            onUnequipCosmetic={handleUnequipCosmetic}
+            cosmetics={cosmetics}
             onClaimQuest={handleClaimQuest}
             onGrantNitro={handleGrantNitro}
             onOpenShop={() => setHomeSection('shop')}
@@ -2022,6 +2113,7 @@ function MajlisApp() {
           prefs={prefs}
           onUpdatePrefs={handleUpdatePrefs}
           rewards={rewards}
+          cosmetics={cosmetics}
           nitroStatus={nitroStatus}
           isSiteOwner={isSiteOwner}
           inventoryGifts={inventoryGifts}

@@ -30,8 +30,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <div className="font-display text-sm font-bold text-white leading-tight">
               تحميل تطبيق مجلس
             </div>
-            <div className="mt-0.5 truncate text-[11px] font-medium text-[#a5b4fc]">
-              ويندوز (.exe) · أندرويد (.apk)
+            <div className="mt-0.5 truncate text-[11px] font-medium text-[#a5b4fc]" dir="ltr">
+              MacOS · Windows · Linux · iOS · Android
             </div>
           </div>
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#5865f2] text-white transition-transform group-hover:scale-105">

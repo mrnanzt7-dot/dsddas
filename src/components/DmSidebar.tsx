@@ -22,6 +22,9 @@ interface DmSidebarProps {
   muted: boolean;
   deafened: boolean;
   lang?: AppLanguage;
+  decorationId?: string;
+  decorationVariant?: string;
+  nameplateBgClass?: string;
   onSelectHomeSection: (section: HomeSection) => void;
   onSelectThread: (threadId: string) => void;
   onToggleMute: () => void;
@@ -38,6 +41,9 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
   muted,
   deafened,
   lang = 'ar',
+  decorationId,
+  decorationVariant,
+  nameplateBgClass,
   onSelectHomeSection,
   onSelectThread,
   onToggleMute,
@@ -188,6 +194,9 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
         muted={muted}
         deafened={deafened}
         lang={lang}
+        decorationId={decorationId}
+        decorationVariant={decorationVariant}
+        nameplateBgClass={nameplateBgClass}
         onToggleMute={onToggleMute}
         onToggleDeafen={onToggleDeafen}
         onOpenProfileSettings={onOpenProfileSettings}

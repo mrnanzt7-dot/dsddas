@@ -6,7 +6,7 @@ import { Avatar } from './Avatar';
 
 interface ServerRailProps {
   servers: JoinedServerRef[];
-  activeView: 'dm' | 'server';
+  activeView: 'dm' | 'server' | 'discover';
   activeServerId: string | null;
   lang?: AppLanguage;
   onSelectDm: () => void;
@@ -128,14 +128,31 @@ export const ServerRail: React.FC<ServerRailProps> = ({
 
         {/* Discover / Explore (Compass) */}
         <div className="group relative flex w-full items-center justify-center">
+          <span
+            aria-hidden="true"
+            className={`absolute ${indicatorPos} w-[4px] bg-white transition-all duration-150 ${
+              activeView === 'discover'
+                ? 'h-9 opacity-100'
+                : 'h-0 opacity-0 group-hover:h-5 group-hover:opacity-100'
+            }`}
+          />
           <button
             onClick={onOpenDiscover}
             title="استكشاف السيرفرات العامة"
             aria-label="استكشاف السيرفرات العامة"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[24px] bg-[var(--bg-input)] text-[#23a55a] transition-all duration-150 hover:rounded-[16px] hover:bg-[#23a55a] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23a55a]"
+            className={`flex h-12 w-12 shrink-0 items-center justify-center transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#23a55a] ${
+              activeView === 'discover'
+                ? 'rounded-[16px] bg-[#23a55a] text-white shadow-md shadow-[#23a55a]/25'
+                : 'rounded-[24px] bg-[var(--bg-input)] text-[#23a55a] hover:rounded-[16px] hover:bg-[#23a55a] hover:text-white'
+            }`}
           >
             <Compass className="h-5 w-5" />
           </button>
+          <span
+            className={`pointer-events-none absolute ${tooltipPos} z-40 hidden whitespace-nowrap rounded-lg border border-white/[0.08] bg-[#111214] px-2.5 py-1.5 text-xs font-bold text-white shadow-xl group-hover:block`}
+          >
+            استكشاف
+          </span>
         </div>
 
         {/* Join by Invite */}

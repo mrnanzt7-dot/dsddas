@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { STATUS_LABELS, UserStatus } from '../types/chat';
+import { AvatarDecorationOverlay } from './AvatarDecoration';
 
 interface AvatarProps {
   src?: string;
@@ -9,6 +10,8 @@ interface AvatarProps {
   ringColor?: string;
   square?: boolean;
   className?: string;
+  decorationId?: string;
+  decorationVariant?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -69,6 +72,8 @@ export const Avatar: React.FC<AvatarProps> = ({
   ringColor = 'border-[#11141c]',
   square = false,
   className = '',
+  decorationId,
+  decorationVariant,
 }) => {
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(src && src.trim().length > 0 && !failed);
@@ -94,11 +99,14 @@ export const Avatar: React.FC<AvatarProps> = ({
           {getInitials(name)}
         </div>
       )}
+      {!square && decorationId && (
+        <AvatarDecorationOverlay decorationId={decorationId} variant={decorationVariant} />
+      )}
       {status && (
         <span
           title={STATUS_LABELS[status]}
           aria-label={STATUS_LABELS[status]}
-          className={`absolute -bottom-0.5 -left-0.5 rounded-full ${ringColor} ${DOT_CLASSES[size]} ${STATUS_BG[status]}`}
+          className={`absolute -bottom-0.5 -left-0.5 z-20 rounded-full ${ringColor} ${DOT_CLASSES[size]} ${STATUS_BG[status]}`}
         />
       )}
     </div>

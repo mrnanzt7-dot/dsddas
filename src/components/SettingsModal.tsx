@@ -80,6 +80,12 @@ interface SettingsModalProps {
   prefs: AppPreferences;
   onUpdatePrefs: (patch: Partial<AppPreferences>) => void;
   rewards: UserRewardsDoc;
+  cosmetics?: {
+    decorationId: string;
+    decorationVariant: string;
+    nameplateId: string;
+    effectId: string;
+  };
   nitroStatus: {
     active: boolean;
     source: 'owner' | 'grant' | 'quest' | 'none';
@@ -144,6 +150,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   prefs,
   onUpdatePrefs,
   rewards,
+  cosmetics,
   nitroStatus,
   isSiteOwner,
   inventoryGifts,
@@ -626,8 +633,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               {/* Preview Card */}
-              <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111214]">
-                <div className="h-20 bg-gradient-to-l from-[#5865f2] via-[#4752c4] to-[#312e81]" />
+              <div
+                className={`overflow-hidden rounded-2xl border border-white/[0.08] ${
+                  (cosmetics?.effectId &&
+                    SHOP_ITEMS.find((i) => i.id === cosmetics.effectId)?.previewBg) ||
+                  'bg-[#111214]'
+                }`}
+              >
+                <div
+                  className={`h-20 ${
+                    (cosmetics?.nameplateId &&
+                      SHOP_ITEMS.find((i) => i.id === cosmetics.nameplateId)?.previewBg) ||
+                    'bg-gradient-to-l from-[#5865f2] via-[#4752c4] to-[#312e81]'
+                  }`}
+                />
                 <div className="px-5 pb-5">
                   <div className="-mt-9 flex items-end justify-between gap-4">
                     <Avatar
@@ -636,6 +655,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       size="xl"
                       status={status}
                       ringColor="border-[#111214]"
+                      decorationId={cosmetics?.decorationId}
+                      decorationVariant={cosmetics?.decorationVariant}
                     />
                     <button
                       type="button"

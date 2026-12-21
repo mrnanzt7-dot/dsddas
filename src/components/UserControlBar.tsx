@@ -9,6 +9,9 @@ interface UserControlBarProps {
   muted: boolean;
   deafened: boolean;
   lang?: AppLanguage;
+  decorationId?: string;
+  decorationVariant?: string;
+  nameplateBgClass?: string;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onOpenProfileSettings: () => void;
@@ -19,16 +22,23 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
   muted,
   deafened,
   lang = 'ar',
+  decorationId,
+  decorationVariant,
+  nameplateBgClass,
   onToggleMute,
   onToggleDeafen,
   onOpenProfileSettings,
 }) => {
   return (
     <div className="shrink-0 p-2 pt-1">
-      <div className="flex h-[56px] items-center justify-between gap-1 rounded-xl border border-white/[0.06] bg-[var(--bg-control)] px-2 shadow-lg">
+      <div
+        className={`relative flex h-[56px] items-center justify-between gap-1 overflow-hidden rounded-xl border border-white/[0.06] px-2 shadow-lg ${
+          nameplateBgClass || 'bg-[var(--bg-control)]'
+        }`}
+      >
         <button
           onClick={onOpenProfileSettings}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1 text-right transition-colors hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-[#5865f2]"
+          className="relative z-10 flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1 text-right transition-colors hover:bg-black/25 focus-visible:outline-2 focus-visible:outline-[#5865f2]"
           title={tr(lang, 'settings')}
         >
           <Avatar
@@ -37,9 +47,11 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
             size="sm"
             status={profile.status}
             ringColor="border-[#1f1f23]"
+            decorationId={decorationId}
+            decorationVariant={decorationVariant}
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold leading-tight text-[var(--text-primary)]">
+            <div className="truncate text-[13px] font-semibold leading-tight text-[var(--text-primary)] drop-shadow">
               {profile.displayName}
             </div>
             <div className="truncate text-[11px] leading-tight text-[var(--text-secondary)]">
@@ -48,7 +60,7 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
           </div>
         </button>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="relative z-10 flex shrink-0 items-center gap-0.5 rounded-lg bg-black/25 p-0.5 backdrop-blur-xs">
           <button
             onClick={onToggleMute}
             title={muted || deafened ? tr(lang, 'unmute') : tr(lang, 'mute')}
