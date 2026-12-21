@@ -17,6 +17,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Video,
   Volume2,
   X,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ interface DmChatAreaProps {
     displayName: string;
     photoURL: string;
     threadId: string;
+    video?: boolean;
   }) => Promise<void>;
   onJoinCallInvite: (invite: {
     serverId: string;
@@ -577,6 +579,26 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
                 displayName: otherName,
                 photoURL: otherAvatar,
                 threadId: thread.id,
+                video: true,
+              })
+            }
+            title="بدء مكالمة فيديو"
+            aria-label="بدء مكالمة فيديو"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#5865f2]/20 px-3 text-xs font-semibold text-[#a5b4fc] ring-1 ring-[#5865f2]/40 transition-colors hover:bg-[#5865f2] hover:text-white disabled:opacity-50"
+          >
+            <Video className="h-4 w-4" />
+            <span className="hidden sm:inline">فيديو</span>
+          </button>
+          <button
+            type="button"
+            disabled={isCallingThisFriend}
+            onClick={() =>
+              onCallFriend({
+                uid: otherId,
+                displayName: otherName,
+                photoURL: otherAvatar,
+                threadId: thread.id,
+                video: false,
               })
             }
             title="بدء مكالمة صوتية"

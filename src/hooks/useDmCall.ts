@@ -18,6 +18,7 @@ interface UseDmCallOptions {
   activeCall: CallSessionDoc | null;
   muted: boolean;
   deafened: boolean;
+  autoStartVideo?: boolean;
 }
 
 export interface DmCallAudioState {
@@ -41,6 +42,7 @@ export function useDmCall({
   activeCall,
   muted,
   deafened,
+  autoStartVideo = false,
 }: UseDmCallOptions): DmCallAudioState {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [remoteVideoStream, setRemoteVideoStream] = useState<MediaStream | null>(null);
@@ -65,6 +67,8 @@ export function useDmCall({
   const callIdRef = useRef<string | null>(null);
   const peerUidRef = useRef<string | null>(null);
   const uidRef = useRef<string | undefined>(uid);
+  const autoStartVideoRef = useRef(autoStartVideo);
+  const autoStartedCallIdRef = useRef<string | null>(null);
 
   const callId = activeCall?.status === 'accepted' && activeCall.type === 'dm' ? activeCall.id : null;
   const threadId = activeCall?.threadId || null;
@@ -81,7 +85,8 @@ export function useDmCall({
     callIdRef.current = callId;
     peerUidRef.current = peerUid;
     uidRef.current = uid;
-  }, [threadId, callId, peerUid, uid]);
+    autoStartVideoRef.current = autoStartVideo;
+  }, [threadId, callId, peerUid, uid, autoStartVideo]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -255,6 +260,7 @@ export function useDmCall({
     pendingIceRef.current = [];
     processedIdsRef.current.clear();
     sessionIdRef.current = '';
+    autoStartedCallIdRef.current = null;
     setRemoteStream(null);
     setRemoteVideoStream(null);
     setConnectionState('new');
@@ -335,6 +341,44 @@ export function useDmCall({
       // Pre-allocate a video transceiver so camera can be toggled on/off smoothly
       const videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
       videoSenderRef.current = videoTransceiver.sender;
+
+      // Auto-enable local camera when starting or accepting a video call
+      if (autoStartVideoRef.current && autoStartedCallIdRef.current !== callId) {
+        autoStartedCallIdRef.current = callId;
+        try {
+          if (navigator.mediaDevices?.getUserMedia) {
+            const camStream = await navigator.mediaDevices.getUserMedia({
+              video: {
+                width: { ideal: 640 },
+                height: { ideal: 360 },
+                facingMode: 'user',
+              },
+              audio: false,
+            });
+            if (cancelled || pcRef.current !== pc) {
+              camStream.getTracks().forEach((t) => t.stop());
+            } else {
+              const videoTrack = camStream.getVideoTracks()[0];
+              if (videoTrack) {
+                videoTrack.onended = () => {
+                  stopLocalCamera();
+                  const sender = videoSenderRef.current;
+                  if (sender) sender.replaceTrack(null).catch(() => {});
+                  renegotiate();
+                };
+                localCameraStreamRef.current = camStream;
+                setLocalCameraStream(camStream);
+                setCameraEnabled(true);
+                await videoTransceiver.sender.replaceTrack(videoTrack);
+              }
+            }
+          }
+        } catch {
+          if (!cancelled) {
+            setCameraError('لم يتم منح إذن الكاميرا أو لا توجد كاميرا متصلة.');
+          }
+        }
+      }
 
       pc.ontrack = (event) => {
         if (event.track.kind === 'audio') {

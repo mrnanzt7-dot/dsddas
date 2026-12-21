@@ -244,6 +244,7 @@ function MajlisApp() {
   const [activeDmThreadId, setActiveDmThreadId] = useState<string | null>(null);
   const [dmMessages, setDmMessages] = useState<DmMessageDoc[]>([]);
   const [callSessions, setCallSessions] = useState<CallSessionDoc[]>([]);
+  const [autoVideoCallId, setAutoVideoCallId] = useState<string | null>(null);
   const [rewards, setRewards] = useState<UserRewardsDoc>(() => defaultUserRewards('anon'));
   const [myNitroGrant, setMyNitroGrant] = useState<NitroGrantDoc | null>(null);
   const [allNitroGrants, setAllNitroGrants] = useState<NitroGrantDoc[]>([]);
@@ -949,6 +950,12 @@ function MajlisApp() {
     activeCall: activeDmCall,
     muted,
     deafened,
+    autoStartVideo: Boolean(
+      activeDmCall &&
+        activeDmCall.type === 'dm' &&
+        activeDmCall.channelName === 'video' &&
+        (activeDmCall.callerId === uid || autoVideoCallId === activeDmCall.id)
+    ),
   });
 
   // Track real call duration for the "تكلم مع صديقك لمدة 5 دقائق" quest
@@ -1579,6 +1586,7 @@ function MajlisApp() {
     displayName: string;
     photoURL: string;
     threadId: string;
+    video?: boolean;
   }) => {
     if (!profile) return;
     if (activeDmCall) {
@@ -1586,7 +1594,7 @@ function MajlisApp() {
       return;
     }
     try {
-      await createCallSession({
+      const createdId = await createCallSession({
         type: 'dm',
         caller: profile,
         callee: {
@@ -1595,7 +1603,12 @@ function MajlisApp() {
           photoURL: target.photoURL,
         },
         threadId: target.threadId,
+        channelName: target.video ? 'video' : undefined,
       });
+      if (target.video) {
+        setAutoVideoCallId(createdId);
+        showToast(`جارٍ الاتصال فيديو بـ ${target.displayName}...`);
+      }
     } catch {
       showToast('تعذر بدء الاتصال، حاول مرة أخرى.');
     }
@@ -1879,8 +1892,13 @@ function MajlisApp() {
     await handleJoinVoice(invite.serverId, invite.channelId);
   };
 
-  const handleAcceptIncomingCall = async (call: CallSessionDoc) => {
+  const handleAcceptIncomingCall = async (call: CallSessionDoc, withVideo = false) => {
     ringtone.stop();
+    if (withVideo) {
+      setAutoVideoCallId(call.id);
+    } else {
+      setAutoVideoCallId(null);
+    }
     await updateCallStatus(call.id, 'accepted');
     if (call.type === 'server_invite' && call.serverId && call.channelId) {
       await handleJoinCallInvite({
@@ -1904,16 +1922,19 @@ function MajlisApp() {
 
   const handleDeclineIncomingCall = async (call: CallSessionDoc) => {
     ringtone.stop();
+    setAutoVideoCallId(null);
     await updateCallStatus(call.id, 'declined');
   };
 
   const handleCancelOutgoingCall = async (call: CallSessionDoc) => {
     ringtone.stop();
+    setAutoVideoCallId(null);
     await updateCallStatus(call.id, 'ended');
   };
 
   const handleEndActiveDmCall = async (call: CallSessionDoc) => {
     ringtone.stop();
+    setAutoVideoCallId(null);
     await updateCallStatus(call.id, 'ended');
   };
 
