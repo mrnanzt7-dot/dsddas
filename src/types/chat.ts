@@ -20,12 +20,31 @@ export const REACTION_EMOJIS: Record<ReactionKey, string> = {
   check: '✅',
 };
 
+export const PRESENCE_ONLINE_THRESHOLD_MS = 3 * 60 * 1000;
+
+export const SELECTABLE_STATUSES: Array<'online' | 'offline'> = ['online', 'offline'];
+
 export const STATUS_LABELS: Record<UserStatus, string> = {
   online: 'متصل',
-  idle: 'خامل',
-  dnd: 'ممنوع الإزعاج',
+  idle: 'متصل',
+  dnd: 'متصل',
   offline: 'غير متصل',
 };
+
+export function getEffectiveStatus(
+  status?: UserStatus | null,
+  updatedAt?: Timestamp | null,
+  nowMs: number = Date.now()
+): 'online' | 'offline' {
+  if (!status || status === 'offline') return 'offline';
+  if (updatedAt && typeof updatedAt.toMillis === 'function') {
+    const ageMs = nowMs - updatedAt.toMillis();
+    if (ageMs > PRESENCE_ONLINE_THRESHOLD_MS) {
+      return 'offline';
+    }
+  }
+  return 'online';
+}
 
 export const ROLE_LABELS: Record<MemberRole, string> = {
   owner: 'المالك',

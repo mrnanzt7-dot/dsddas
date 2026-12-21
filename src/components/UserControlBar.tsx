@@ -50,7 +50,7 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
             src={profile.photoURL}
             name={profile.displayName}
             size="sm"
-            status={profile.status}
+            status="online"
             ringColor="border-[#1f1f23]"
             decorationId={decorationId}
             decorationVariant={decorationVariant}
@@ -68,7 +68,7 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
               {isAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
             </div>
             <div className="truncate text-[11px] leading-tight text-[var(--text-secondary)]">
-              {profile.customStatus || (isAdmin ? 'حساب الأدمن' : STATUS_LABELS[profile.status])}
+              {profile.customStatus || (isAdmin ? 'حساب الأدمن' : STATUS_LABELS.online)}
             </div>
           </div>
         </button>

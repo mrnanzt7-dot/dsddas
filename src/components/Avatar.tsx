@@ -34,8 +34,8 @@ const DOT_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
 
 const STATUS_BG: Record<UserStatus, string> = {
   online: 'bg-[#23a55a]',
-  idle: 'bg-[#f0b232]',
-  dnd: 'bg-[#f23f43]',
+  idle: 'bg-[#23a55a]',
+  dnd: 'bg-[#23a55a]',
   offline: 'bg-[#6c7589]',
 };
 

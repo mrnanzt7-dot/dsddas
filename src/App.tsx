@@ -20,7 +20,7 @@ import {
   query,
   where,
 } from 'firebase/firestore';
-import { Compass, HelpCircle, Inbox, Link2, MessageCircle, Plus, Sparkles, Store, Trophy, UserPlus, Users } from 'lucide-react';
+import { Compass, HelpCircle, Inbox, Link2, Menu, MessageCircle, Plus, Sparkles, Store, Trophy, UserPlus, Users, X } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { ChannelSidebar } from './components/ChannelSidebar';
@@ -100,6 +100,7 @@ import {
   updateCallStatus,
   updateMemberRole,
   updateServerSettings,
+  updateUserPresence,
   updateUserProfileAndStatus,
   updateVoiceState,
 } from './lib/firestoreActions';
@@ -236,6 +237,7 @@ function MajlisApp() {
   const [messages, setMessages] = useState<ChannelMessageDoc[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [showMemberList, setShowMemberList] = useState(true);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
 
   const [dmThreads, setDmThreads] = useState<DmThreadDoc[]>([]);
@@ -280,6 +282,7 @@ function MajlisApp() {
   const lastNotifiedCallIdRef = useRef<string | null>(null);
   const connectedVoiceRef = useRef(connectedVoice);
   const profileRef = useRef(profile);
+  const joinedServerIdsRef = useRef<string[]>([]);
   const mutedStateRef = useRef(muted);
   const deafenedStateRef = useRef(deafened);
   const activeDmCallRef = useRef<CallSessionDoc | null>(null);
@@ -812,6 +815,10 @@ function MajlisApp() {
   }, [profile]);
 
   useEffect(() => {
+    joinedServerIdsRef.current = joinedServers.map((s) => s.serverId);
+  }, [joinedServers]);
+
+  useEffect(() => {
     mutedStateRef.current = muted;
     deafenedStateRef.current = deafened;
   }, [muted, deafened]);
@@ -1189,9 +1196,46 @@ function MajlisApp() {
     [connectedVoice, profile, connectedVoiceParticipants, showToast]
   );
 
-  // Leave voice & end active DM calls cleanly on tab close, refresh, or mobile pagehide
+  // Automatic online/offline presence: online while app is open, offline on close
+  const joinedServerKey = joinedServers.map((s) => s.serverId).join(',');
+  useEffect(() => {
+    if (!uid) return;
+    let cancelled = false;
+
+    const markOnline = () => {
+      if (cancelled) return;
+      void updateUserPresence(uid, 'online', joinedServerIdsRef.current);
+    };
+
+    markOnline();
+
+    const interval = window.setInterval(() => {
+      markOnline();
+    }, 60_000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        markOnline();
+      }
+    };
+
+    window.addEventListener('online', markOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('online', markOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [uid, joinedServerKey]);
+
+  // Leave voice, end active DM calls, and mark user offline cleanly on tab close/refresh
   useEffect(() => {
     const handleUnload = () => {
+      if (uid) {
+        void updateUserPresence(uid, 'offline', joinedServerIdsRef.current);
+      }
       const voice = connectedVoiceRef.current;
       if (voice && uid) {
         leaveVoiceChannel(uid, voice.serverId, voice.channelId);
@@ -1389,6 +1433,9 @@ function MajlisApp() {
     }
     if (outgoingCall) {
       await updateCallStatus(outgoingCall.id, 'ended').catch(() => {});
+    }
+    if (uid) {
+      await updateUserPresence(uid, 'offline', joinedServerIdsRef.current).catch(() => {});
     }
     await signOut(auth);
   };
@@ -1965,11 +2012,22 @@ function MajlisApp() {
 
       {/* Thin Discord Onyx Top Title Bar */}
       {!theaterMode && (
-        <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.05] bg-[var(--bg-rail)] px-3 text-xs text-[var(--text-secondary)]">
-          <div className="w-16" aria-hidden="true" />
-          <div className="flex items-center gap-1.5 font-semibold text-[var(--text-body)]">
-            <TopBarIcon className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-            <span>{topBarTitle}</span>
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.05] bg-[var(--bg-rail)] px-3 text-xs text-[var(--text-secondary)] md:h-9">
+          <div className="flex w-16 items-center">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((o) => !o)}
+              title="القائمة"
+              aria-label="فتح القائمة"
+              aria-expanded={mobileNavOpen}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#dbdee1] transition-colors hover:bg-white/[0.1] hover:text-white md:hidden"
+            >
+              {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
+          <div className="flex min-w-0 items-center gap-1.5 font-semibold text-[var(--text-body)]">
+            <TopBarIcon className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+            <span className="truncate">{topBarTitle}</span>
           </div>
           <div className="flex w-16 items-center justify-end gap-1">
             <button
@@ -1978,115 +2036,148 @@ function MajlisApp() {
                 setActiveView('dm');
                 setActiveDmThreadId(null);
                 setHomeSection('friends');
+                setMobileNavOpen(false);
               }}
               title="الأصدقاء"
               aria-label="الأصدقاء"
-              className="flex h-6 w-6 items-center justify-center rounded text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-white"
+              className="flex h-7 w-7 items-center justify-center rounded text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-white md:h-6 md:w-6"
             >
-              <Inbox className="h-3.5 w-3.5" />
+              <Inbox className="h-4 w-4 md:h-3.5 md:w-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => setModal({ type: 'findUser' })}
+              onClick={() => {
+                setModal({ type: 'findUser' });
+                setMobileNavOpen(false);
+              }}
               title="البحث عن شخص"
               aria-label="البحث عن شخص"
-              className="flex h-6 w-6 items-center justify-center rounded text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-white"
+              className="flex h-7 w-7 items-center justify-center rounded text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-white md:h-6 md:w-6"
             >
-              <HelpCircle className="h-3.5 w-3.5" />
+              <HelpCircle className="h-4 w-4 md:h-3.5 md:w-3.5" />
             </button>
           </div>
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* 1. Far-Right Server Rail */}
-      {!theaterMode && (
-        <ServerRail
-          servers={joinedServers}
-          activeView={activeView}
-          activeServerId={activeServerId}
-          lang={prefs.language}
-          onSelectDm={() => {
-            setActiveView('dm');
-            setActiveDmThreadId(null);
-            setHomeSection('friends');
-          }}
-          onSelectServer={(srvId) => {
-            setActiveServerId(srvId);
-            setActiveView('server');
-          }}
-          onOpenCreateServer={() => setModal({ type: 'createServer' })}
-          onOpenDiscover={() => setActiveView('discover')}
-          onOpenJoinInvite={() => setModal({ type: 'joinInvite' })}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      {/* Mobile Drawer Backdrop */}
+      {!theaterMode && mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/65 backdrop-blur-[2px] md:hidden"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
         />
       )}
 
-      {/* 2. Secondary Sidebar (Channels or DMs) & Main Discover View */}
-      {theaterMode ? null : activeView === 'discover' ? (
-        <DiscoverView
-          profile={profile}
-          joinedIds={new Set(joinedServers.map((s) => s.serverId))}
-          muted={muted}
-          deafened={deafened}
-          decorationId={cosmetics.decorationId}
-          decorationVariant={cosmetics.decorationVariant}
-          nameplateBgClass={equippedNameplateBgClass}
-          onLoadServers={listPublicServers}
-          onJoinServer={handleJoinPublicServer}
-          onOpenServer={(srvId) => {
-            setActiveServerId(srvId);
-            setActiveView('server');
-          }}
-          onCreateFromTemplate={handleCreateServer}
-          onOpenCreateServer={() => setModal({ type: 'createServer' })}
-          onOpenHomeSection={(sec) => {
-            setActiveDmThreadId(null);
-            setHomeSection(sec);
-            setActiveView('dm');
-          }}
-          onToggleMute={handleToggleMute}
-          onToggleDeafen={handleToggleDeafen}
-          onOpenProfileSettings={() => setModal({ type: 'profileSettings' })}
-        />
-      ) : activeView === 'dm' ? (
-        <DmSidebar
-          profile={profile}
-          threads={dmThreads}
-          activeThreadId={activeDmThreadId}
-          homeSection={homeSection}
-          muted={muted}
-          deafened={deafened}
-          lang={prefs.language}
-          decorationId={cosmetics.decorationId}
-          decorationVariant={cosmetics.decorationVariant}
-          nameplateBgClass={equippedNameplateBgClass}
-          onSelectHomeSection={(sec) => {
-            setActiveDmThreadId(null);
-            setHomeSection(sec);
-          }}
-          onSelectThread={setActiveDmThreadId}
-          onToggleMute={handleToggleMute}
-          onToggleDeafen={handleToggleDeafen}
-          onOpenProfileSettings={() => setModal({ type: 'profileSettings' })}
-          onOpenFindUser={() => setModal({ type: 'findUser' })}
-        />
-      ) : (
-        <ChannelSidebar
-          server={activeServer}
-          channels={channels}
-          activeChannelId={activeChannelId}
-          myRole={myRole}
-          profile={profile}
-          voiceChannelId={
-            connectedVoice && connectedVoice.serverId === activeServerId
-              ? connectedVoice.channelId
-              : null
-          }
-          voiceParticipantsByChannel={activeVoiceParticipantsByChannel}
-          muted={muted}
-          deafened={deafened}
-          isSharingScreen={screenShare.isSharing}
-          onSelectChannel={(ch) => setActiveChannelId(ch.id)}
+      {/* 1. Far-Right Server Rail & 2. Secondary Sidebar (Slide-over drawer on mobile, static on desktop) */}
+      {!theaterMode && (
+        <div
+          className={`${
+            mobileNavOpen
+              ? `fixed inset-y-0 z-40 flex max-w-[100vw] shadow-2xl ${
+                  getLanguageDir(prefs.language) === 'rtl' ? 'right-0' : 'left-0'
+                }`
+              : 'hidden'
+          } md:static md:z-auto md:flex md:shadow-none`}
+        >
+          <ServerRail
+            servers={joinedServers}
+            activeView={activeView}
+            activeServerId={activeServerId}
+            lang={prefs.language}
+            onSelectDm={() => {
+              setActiveView('dm');
+              setActiveDmThreadId(null);
+              setHomeSection('friends');
+            }}
+            onSelectServer={(srvId) => {
+              setActiveServerId(srvId);
+              setActiveView('server');
+            }}
+            onOpenCreateServer={() => {
+              setMobileNavOpen(false);
+              setModal({ type: 'createServer' });
+            }}
+            onOpenDiscover={() => {
+              setActiveView('discover');
+              setMobileNavOpen(false);
+            }}
+            onOpenJoinInvite={() => {
+              setMobileNavOpen(false);
+              setModal({ type: 'joinInvite' });
+            }}
+          />
+
+          {activeView === 'discover' ? (
+            <div className="flex h-full w-[240px] max-w-[calc(100vw-72px)] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-sidebar)] p-4 md:hidden">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="font-display text-lg font-bold text-white">استكشاف</h2>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  aria-label="إغلاق القائمة"
+                  className="rounded-lg p-1 text-[#949ba4] hover:bg-white/[0.08] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs leading-5 text-[#949ba4]">
+                اختر سيرفراً من القائمة الجانبية أو أغلق القائمة لتصفح المجتمعات.
+              </p>
+            </div>
+          ) : activeView === 'dm' ? (
+            <DmSidebar
+              profile={profile}
+              threads={dmThreads}
+              activeThreadId={activeDmThreadId}
+              homeSection={homeSection}
+              muted={muted}
+              deafened={deafened}
+              lang={prefs.language}
+              decorationId={cosmetics.decorationId}
+              decorationVariant={cosmetics.decorationVariant}
+              nameplateBgClass={equippedNameplateBgClass}
+              onSelectHomeSection={(sec) => {
+                setActiveDmThreadId(null);
+                setHomeSection(sec);
+                setMobileNavOpen(false);
+              }}
+              onSelectThread={(threadId) => {
+                setActiveDmThreadId(threadId);
+                setMobileNavOpen(false);
+              }}
+              onToggleMute={handleToggleMute}
+              onToggleDeafen={handleToggleDeafen}
+              onOpenProfileSettings={() => {
+                setMobileNavOpen(false);
+                setModal({ type: 'profileSettings' });
+              }}
+              onOpenFindUser={() => {
+                setMobileNavOpen(false);
+                setModal({ type: 'findUser' });
+              }}
+            />
+          ) : (
+            <ChannelSidebar
+              server={activeServer}
+              channels={channels}
+              activeChannelId={activeChannelId}
+              myRole={myRole}
+              profile={profile}
+              voiceChannelId={
+                connectedVoice && connectedVoice.serverId === activeServerId
+                  ? connectedVoice.channelId
+                  : null
+              }
+              voiceParticipantsByChannel={activeVoiceParticipantsByChannel}
+              muted={muted}
+              deafened={deafened}
+              isSharingScreen={screenShare.isSharing}
+              onSelectChannel={(ch) => {
+                setActiveChannelId(ch.id);
+                setMobileNavOpen(false);
+              }}
           onToggleScreenShare={() => {
             if (screenShare.isSharing) {
               screenShare.stopScreenShare();
@@ -2152,6 +2243,40 @@ function MajlisApp() {
             });
           }}
           onDisconnectVoice={handleLeaveVoice}
+          onToggleMute={handleToggleMute}
+          onToggleDeafen={handleToggleDeafen}
+          onOpenProfileSettings={() => {
+            setMobileNavOpen(false);
+            setModal({ type: 'profileSettings' });
+          }}
+        />
+          )}
+        </div>
+      )}
+
+      {/* Discover Main View (full width on mobile, beside ServerRail on desktop) */}
+      {!theaterMode && activeView === 'discover' && (
+        <DiscoverView
+          profile={profile}
+          joinedIds={new Set(joinedServers.map((s) => s.serverId))}
+          muted={muted}
+          deafened={deafened}
+          decorationId={cosmetics.decorationId}
+          decorationVariant={cosmetics.decorationVariant}
+          nameplateBgClass={equippedNameplateBgClass}
+          onLoadServers={listPublicServers}
+          onJoinServer={handleJoinPublicServer}
+          onOpenServer={(srvId) => {
+            setActiveServerId(srvId);
+            setActiveView('server');
+          }}
+          onCreateFromTemplate={handleCreateServer}
+          onOpenCreateServer={() => setModal({ type: 'createServer' })}
+          onOpenHomeSection={(sec) => {
+            setActiveDmThreadId(null);
+            setHomeSection(sec);
+            setActiveView('dm');
+          }}
           onToggleMute={handleToggleMute}
           onToggleDeafen={handleToggleDeafen}
           onOpenProfileSettings={() => setModal({ type: 'profileSettings' })}

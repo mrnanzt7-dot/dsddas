@@ -155,6 +155,31 @@ export async function findUserByUsername(rawUsername: string): Promise<FoundUser
   }
 }
 
+export async function updateUserPresence(
+  uid: string,
+  status: 'online' | 'offline',
+  joinedServerIds: string[]
+): Promise<void> {
+  if (!uid) return;
+  const userRef = doc(db, 'users', uid);
+  const ops: Array<Promise<unknown>> = [
+    updateDoc(userRef, {
+      status,
+      updatedAt: serverTimestamp(),
+    }),
+  ];
+  for (const sId of joinedServerIds.slice(0, 10)) {
+    const memRef = doc(db, 'servers', sId, 'members', uid);
+    ops.push(
+      updateDoc(memRef, {
+        status,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  }
+  await Promise.allSettled(ops);
+}
+
 export async function updateUserProfileAndStatus(
   profile: UserPublicProfile,
   updates: {

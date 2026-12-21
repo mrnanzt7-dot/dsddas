@@ -107,7 +107,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   return (
     <aside
       aria-label="قنوات السيرفر"
-      className="flex h-full w-[248px] shrink-0 flex-col border-l border-white/[0.06] bg-[#121214]"
+      className="flex h-full w-[248px] max-w-[calc(100vw-72px)] shrink-0 flex-col border-l border-white/[0.06] bg-[#121214]"
     >
       {/* Server Header */}
       <div className="relative flex h-14 shrink-0 items-center justify-between border-b border-white/[0.06] px-4">

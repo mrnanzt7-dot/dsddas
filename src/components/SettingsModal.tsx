@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Bell,
   Check,
   CheckCircle2,
@@ -180,6 +181,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const lang = prefs.language;
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+  const [mobileShowContent, setMobileShowContent] = useState(false);
   const [search, setSearch] = useState('');
 
   // Account & Profile state
@@ -568,10 +570,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       className="fixed inset-0 z-50 flex bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       {/* Settings Sidebar */}
-      <aside className="flex w-[260px] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-rail)]">
+      <aside
+        className={`w-full shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-rail)] md:flex md:w-[260px] ${
+          mobileShowContent ? 'hidden' : 'flex'
+        }`}
+      >
         <div className="p-3">
           <div className="mb-2.5 flex items-center justify-between px-1">
             <span className="text-sm font-bold text-[#f2f3f5]">{tr(lang, 'settings')}</span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={tr(lang, 'closeEsc')}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#949ba4] hover:bg-white/[0.08] hover:text-white md:hidden"
+            >
+              <X className="h-4.5 w-4.5" />
+            </button>
           </div>
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#949ba4]" />
@@ -599,7 +613,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setActiveTab(item.id)}
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileShowContent(true);
+                      }}
                       className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
                         active
                           ? 'bg-[#2a2a2f] text-white'
@@ -638,10 +655,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       </aside>
 
       {/* Main Content Area */}
-      <main className="custom-scroll relative flex-1 overflow-y-auto bg-[var(--bg-canvas)]">
-        {/* Top-corner ESC close button */}
+      <main
+        className={`custom-scroll relative flex-1 overflow-y-auto bg-[var(--bg-canvas)] ${
+          mobileShowContent ? 'block' : 'hidden md:block'
+        }`}
+      >
+        {/* Mobile Back & Close Header */}
+        <div className="sticky top-0 z-20 flex items-center justify-between border-b border-white/[0.06] bg-[var(--bg-rail)]/95 px-4 py-3 backdrop-blur-sm md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileShowContent(false)}
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-white"
+          >
+            <ArrowRight className="h-4 w-4" />
+            <span>الإعدادات</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={tr(lang, 'closeEsc')}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#949ba4] hover:bg-white/[0.08] hover:text-white"
+          >
+            <X className="h-4.5 w-4.5" />
+          </button>
+        </div>
+
+        {/* Top-corner ESC close button (Desktop) */}
         <div
-          className={`fixed top-5 z-10 flex flex-col items-center gap-1 ${
+          className={`fixed top-5 z-10 hidden flex-col items-center gap-1 md:flex ${
             dir === 'rtl' ? 'left-6' : 'right-6'
           }`}
         >
@@ -656,7 +697,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <span className="text-[10px] font-bold text-[#949ba4]">ESC</span>
         </div>
 
-        <div className="mx-auto max-w-2xl px-6 py-8 pb-20 sm:px-10">
+        <div className="mx-auto max-w-2xl px-4 py-6 pb-20 sm:px-10 sm:py-8">
           {profileNotice && (
             <div className="mb-4 flex items-center gap-2 rounded-xl border border-[#23a55a]/30 bg-[#23a55a]/15 px-4 py-2.5 text-xs font-semibold text-[#6ee7b7]">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -764,33 +805,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <label className="mb-1.5 block text-xs font-semibold text-[#dbdee1]">
                     {tr(lang, 'status')}
                   </label>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(['online', 'idle', 'dnd', 'offline'] as UserStatus[]).map((s) => (
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['online', 'offline'] as const).map((s) => (
                       <button
                         key={s}
                         type="button"
                         onClick={() => setStatus(s)}
                         className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                          status === s
+                          (status === 'offline' ? 'offline' : 'online') === s
                             ? 'border-[#5865f2] bg-[#5865f2]/20 text-white'
                             : 'border-white/[0.06] bg-[#121214] text-[#949ba4] hover:text-white'
                         }`}
                       >
                         <span
                           className={`h-2.5 w-2.5 rounded-full ${
-                            s === 'online'
-                              ? 'bg-[#23a55a]'
-                              : s === 'idle'
-                                ? 'bg-[#f0b232]'
-                                : s === 'dnd'
-                                  ? 'bg-[#da373c]'
-                                  : 'bg-[#80848e]'
+                            s === 'online' ? 'bg-[#23a55a]' : 'bg-[#80848e]'
                           }`}
                         />
                         <span>{STATUS_LABELS[s]}</span>
                       </button>
                     ))}
                   </div>
+                  <p className="mt-1.5 text-[11px] text-[#7c8496]">
+                    تُضبط الحالة تلقائياً إلى «متصل» عند فتح التطبيق و«غير متصل» عند إغلاقه.
+                  </p>
                 </div>
 
                 <div>

@@ -459,8 +459,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      {/* Secondary Discover Sidebar */}
-      <aside className="flex h-full w-[240px] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-sidebar)]">
+      {/* Secondary Discover Sidebar (Desktop) */}
+      <aside className="hidden h-full w-[240px] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-sidebar)] md:flex">
         <div className="px-4 pt-4 pb-3">
           <h1 className="font-display text-xl font-bold text-white">استكشاف</h1>
         </div>
@@ -519,6 +519,44 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
       {/* Main Discover Canvas */}
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#18191e]">
+        {/* Mobile Section Switcher (Servers / Apps / Create) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#14151a] px-3 py-2 md:hidden">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSidebarTab('servers')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                sidebarTab === 'servers'
+                  ? 'bg-[#5865f2] text-white'
+                  : 'bg-white/[0.06] text-[#949ba4]'
+              }`}
+            >
+              <Compass className="h-3.5 w-3.5" />
+              <span>السيرفرات</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab('apps')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                sidebarTab === 'apps'
+                  ? 'bg-[#5865f2] text-white'
+                  : 'bg-white/[0.06] text-[#949ba4]'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              <span>التطبيقات</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCreateServer}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.12] px-2.5 py-1.5 text-[11px] font-semibold text-[#cbd5e1]"
+          >
+            <Plus className="h-3.5 w-3.5 text-[#818cf8]" />
+            <span>إنشاء</span>
+          </button>
+        </div>
+
         {/* Top Category Bar & Search */}
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] bg-[#16171d] px-4 py-2 sm:px-6">
           <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0">

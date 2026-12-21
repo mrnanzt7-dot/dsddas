@@ -1,7 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Crown, MessageCircle, Shield, UserMinus } from 'lucide-react';
 import { useSiteAdmin } from '../lib/adminContext';
-import { MemberRole, ROLE_LABELS, ServerMemberDoc, STATUS_LABELS } from '../types/chat';
+import {
+  getEffectiveStatus,
+  MemberRole,
+  ROLE_LABELS,
+  ServerMemberDoc,
+  STATUS_LABELS,
+} from '../types/chat';
 import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 
@@ -23,8 +29,14 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
   onKickMember,
 }) => {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const isOwner = myRole === 'owner';
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const groups = useMemo(() => {
     const owners = members.filter((m) => m.role === 'owner');
@@ -56,6 +68,9 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
                 const isMe = member.uid === currentUserId;
                 const isOpen = selectedUid === member.uid;
                 const isSiteAdmin = Boolean(siteAdminUid && member.uid === siteAdminUid);
+                const effectiveStatus = isMe
+                  ? 'online'
+                  : getEffectiveStatus(member.status, member.updatedAt, nowMs);
 
                 return (
                   <div key={member.uid} className="relative">
@@ -63,13 +78,13 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
                       onClick={() => setSelectedUid(isOpen ? null : member.uid)}
                       className={`flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-right transition-colors focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
                         isOpen ? 'bg-[#2a2a2f]' : 'hover:bg-[#242429]'
-                      } ${member.status === 'offline' ? 'opacity-50' : ''}`}
+                      } ${effectiveStatus === 'offline' ? 'opacity-50' : ''}`}
                     >
                       <Avatar
                         src={member.photoURL}
                         name={member.displayName}
                         size="sm"
-                        status={member.status}
+                        status={effectiveStatus}
                         ringColor="border-[#121214]"
                         isAdmin={isSiteAdmin}
                       />
@@ -96,7 +111,7 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
                           )}
                         </div>
                         <div className="truncate text-[11px] text-[#64748b]">
-                          {member.customStatus || (isSiteAdmin ? 'صاحب الموقع' : STATUS_LABELS[member.status])}
+                          {member.customStatus || (isSiteAdmin ? 'صاحب الموقع' : STATUS_LABELS[effectiveStatus])}
                         </div>
                       </div>
                     </button>
@@ -120,7 +135,7 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
                               src={member.photoURL}
                               name={member.displayName}
                               size="lg"
-                              status={member.status}
+                              status={effectiveStatus}
                               ringColor="border-[#1a1a1e]"
                               isAdmin={isSiteAdmin}
                             />
@@ -161,16 +176,10 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
                           <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#cbd5e1]">
                             <span
                               className={`h-2 w-2 rounded-full ${
-                                member.status === 'online'
-                                  ? 'bg-[#23a55a]'
-                                  : member.status === 'idle'
-                                    ? 'bg-[#f0b232]'
-                                    : member.status === 'dnd'
-                                      ? 'bg-[#f23f43]'
-                                      : 'bg-[#80848e]'
+                                effectiveStatus === 'online' ? 'bg-[#23a55a]' : 'bg-[#80848e]'
                               }`}
                             />
-                            <span>{STATUS_LABELS[member.status]}</span>
+                            <span>{STATUS_LABELS[effectiveStatus]}</span>
                           </div>
 
                           {member.customStatus && (

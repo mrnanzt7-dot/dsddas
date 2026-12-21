@@ -653,12 +653,12 @@ interface ProfileSettingsModalProps {
   onSignOut: () => Promise<void>;
 }
 
-const STATUS_OPTIONS: UserStatus[] = ['online', 'idle', 'dnd', 'offline'];
+const STATUS_OPTIONS: Array<'online' | 'offline'> = ['online', 'offline'];
 
 const STATUS_COLOR_DOT: Record<UserStatus, string> = {
   online: 'bg-[#23a55a]',
-  idle: 'bg-amber-400',
-  dnd: 'bg-red-500',
+  idle: 'bg-[#23a55a]',
+  dnd: 'bg-[#23a55a]',
   offline: 'bg-[#64748b]',
 };
 
@@ -672,7 +672,9 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 }) => {
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [username, setUsername] = useState(profile.username);
-  const [status, setStatus] = useState<UserStatus>(profile.status);
+  const [status, setStatus] = useState<UserStatus>(
+    profile.status === 'offline' ? 'offline' : 'online'
+  );
   const [customStatus, setCustomStatus] = useState(profile.customStatus);
   const [submitting, setSubmitting] = useState(false);
 
@@ -710,22 +712,27 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          {STATUS_OPTIONS.map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatus(st)}
-              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
-                status === st
-                  ? 'border-[#5865f2] bg-[#5865f2]/15 text-white'
-                  : 'border-white/[0.07] bg-[#121214] text-[#9aa3b5] hover:text-white'
-              }`}
-            >
-              <span className={`h-2.5 w-2.5 rounded-full ${STATUS_COLOR_DOT[st]}`} />
-              <span>{STATUS_LABELS[st]}</span>
-            </button>
-          ))}
+        <div>
+          <div className="grid grid-cols-2 gap-2">
+            {STATUS_OPTIONS.map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatus(st)}
+                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                  status === st
+                    ? 'border-[#5865f2] bg-[#5865f2]/15 text-white'
+                    : 'border-white/[0.07] bg-[#121214] text-[#9aa3b5] hover:text-white'
+                }`}
+              >
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_COLOR_DOT[st]}`} />
+                <span>{STATUS_LABELS[st]}</span>
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] text-[#7c8496]">
+            تتحدّث الحالة تلقائياً: متصل عند فتح التطبيق وغير متصل عند إغلاقه.
+          </p>
         </div>
 
         <div>

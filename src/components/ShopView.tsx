@@ -151,7 +151,9 @@ export const ShopView: React.FC<ShopViewProps> = ({
   const [topNav, setTopNav] = useState<TopShopNav>('browse');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('recent');
-  const [showFilters, setShowFilters] = useState(true);
+  const [showFilters, setShowFilters] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [heroIndex, setHeroIndex] = useState(0);
 
   // Filter states
@@ -538,12 +540,12 @@ export const ShopView: React.FC<ShopViewProps> = ({
   return (
     <div className="flex min-w-0 flex-1 flex-col bg-[#121214]">
       {/* Top Shop Navigation Bar (matches Discord Shop Browse header) */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#121214] px-4">
-        <div className="flex min-w-0 items-center gap-1 sm:gap-4">
+      <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#121214] px-3 sm:gap-3 sm:px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:gap-4">
           <div className="flex shrink-0 items-center gap-2 text-white">
             <Store className="h-5 w-5" />
           </div>
-          <nav className="flex items-center gap-1 sm:gap-2">
+          <nav className="flex items-center gap-0.5 sm:gap-2">
             {(
               [
                 { key: 'featured', label: 'المميز' },
@@ -814,10 +816,27 @@ export const ShopView: React.FC<ShopViewProps> = ({
           )}
         </div>
 
-        {/* Collapsible Filter Sidebar (Item Type, Show Only, Color Swatches, Theme Pills) */}
+        {/* Collapsible Filter Sidebar (overlay drawer on mobile, side column on desktop) */}
         {showFilters && (
-          <aside className="custom-scroll w-[235px] shrink-0 overflow-y-auto border-s border-white/[0.06] bg-[#141518] p-4">
-            <div className="space-y-6">
+          <>
+            <div
+              className="fixed inset-0 z-30 bg-black/60 lg:hidden"
+              onClick={() => setShowFilters(false)}
+              aria-hidden="true"
+            />
+            <aside className="custom-scroll fixed inset-y-0 left-0 z-40 w-[260px] max-w-[85vw] shrink-0 overflow-y-auto border-s border-white/[0.08] bg-[#141518] p-4 shadow-2xl lg:static lg:z-auto lg:w-[235px] lg:border-white/[0.06] lg:shadow-none">
+              <div className="mb-4 flex items-center justify-between border-b border-white/[0.06] pb-3 lg:hidden">
+                <span className="text-sm font-bold text-white">تصفية المتجر</span>
+                <button
+                  type="button"
+                  onClick={() => setShowFilters(false)}
+                  aria-label="إغلاق الفلاتر"
+                  className="rounded-lg p-1 text-[#949ba4] hover:bg-white/[0.08] hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-6">
               {/* Item Type */}
               <div>
                 <div className="mb-2.5 text-xs font-bold text-white">نوع العنصر</div>
@@ -925,8 +944,9 @@ export const ShopView: React.FC<ShopViewProps> = ({
                   })}
                 </div>
               </div>
-            </div>
-          </aside>
+              </div>
+            </aside>
+          </>
         )}
       </div>
     </div>

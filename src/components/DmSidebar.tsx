@@ -59,7 +59,7 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
   return (
     <aside
       aria-label={tr(lang, 'friends')}
-      className="flex h-full w-[256px] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-sidebar)]"
+      className="flex h-full w-[256px] max-w-[calc(100vw-72px)] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-sidebar)]"
     >
       {/* Top Search / Start Conversation button */}
       <div className="shrink-0 p-2.5">
