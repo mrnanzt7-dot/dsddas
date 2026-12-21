@@ -12,44 +12,6 @@ export interface ScreenQualityConfig {
   fps: ScreenFps;
 }
 
-export type RemoteControlState = 'idle' | 'pending-outgoing' | 'pending-incoming' | 'active';
-
-export interface RemotePointer {
-  x: number;
-  y: number;
-  active: boolean;
-  name: string;
-}
-
-export interface RemoteRipple {
-  id: number;
-  x: number;
-  y: number;
-  button: 'left' | 'right' | 'dbl';
-}
-
-export interface RemoteDrawSegment {
-  id: number;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  color: string;
-}
-
-type RemoteControlMessage =
-  | { type: 'rc:request'; fromName: string }
-  | { type: 'rc:approve' }
-  | { type: 'rc:deny' }
-  | { type: 'rc:revoke' }
-  | { type: 'rc:pointer'; x: number; y: number; active: boolean; name: string }
-  | { type: 'rc:click'; x: number; y: number; button: 'left' | 'right' | 'dbl' }
-  | { type: 'rc:scroll'; x: number; y: number; dy: number }
-  | { type: 'rc:key'; key: string }
-  | { type: 'rc:text'; text: string }
-  | { type: 'rc:draw'; x1: number; y1: number; x2: number; y2: number; color: string }
-  | { type: 'rc:clear-draw' };
-
 const RESOLUTION_HEIGHT: Record<ScreenResolution, number> = {
   '480p': 480,
   '720p': 720,
@@ -81,15 +43,6 @@ export interface ScreenShareState {
   quality: ScreenQualityConfig;
   shareAudioEnabled: boolean;
   hasShareAudio: boolean;
-  // Remote Control (AnyDesk-style WebRTC DataChannel)
-  rcState: RemoteControlState;
-  rcPeerName: string;
-  rcDataReady: boolean;
-  rcRemotePointer: RemotePointer | null;
-  rcRipples: RemoteRipple[];
-  rcDrawSegments: RemoteDrawSegment[];
-  rcLastEvent: { id: number; label: string } | null;
-  rcReceivedText: string | null;
   startScreenShare: (overrideQuality?: ScreenQualityConfig) => Promise<void>;
   stopScreenShare: () => Promise<void>;
   changeScreenSource: () => Promise<void>;
@@ -98,18 +51,6 @@ export interface ScreenShareState {
   watchStream: (sharerUid: string) => Promise<void>;
   stopWatching: () => void;
   clearError: () => void;
-  requestControl: (myName: string) => void;
-  approveControl: () => void;
-  denyControl: () => void;
-  revokeControl: () => void;
-  sendPointer: (x: number, y: number, active: boolean, myName: string) => void;
-  sendClick: (x: number, y: number, button: 'left' | 'right' | 'dbl') => void;
-  sendScroll: (x: number, y: number, dy: number) => void;
-  sendKey: (key: string) => void;
-  sendRemoteText: (text: string) => void;
-  sendDrawSegment: (x1: number, y1: number, x2: number, y2: number, color: string) => void;
-  clearRemoteDraw: () => void;
-  clearReceivedText: () => void;
 }
 
 function buildDisplayConstraints(q: ScreenQualityConfig): DisplayMediaStreamOptions {
@@ -140,16 +81,6 @@ export function useScreenShare({
   const [shareAudioEnabled, setShareAudioEnabled] = useState(true);
   const [hasShareAudio, setHasShareAudio] = useState(false);
 
-  // Remote Control state
-  const [rcState, setRcState] = useState<RemoteControlState>('idle');
-  const [rcPeerName, setRcPeerName] = useState('');
-  const [rcDataReady, setRcDataReady] = useState(false);
-  const [rcRemotePointer, setRcRemotePointer] = useState<RemotePointer | null>(null);
-  const [rcRipples, setRcRipples] = useState<RemoteRipple[]>([]);
-  const [rcDrawSegments, setRcDrawSegments] = useState<RemoteDrawSegment[]>([]);
-  const [rcLastEvent, setRcLastEvent] = useState<{ id: number; label: string } | null>(null);
-  const [rcReceivedText, setRcReceivedText] = useState<string | null>(null);
-
   const localStreamRef = useRef<MediaStream | null>(null);
   const connectedVoiceRef = useRef(connectedVoice);
   const uidRef = useRef(uid);
@@ -158,18 +89,12 @@ export function useScreenShare({
   const shareSessionRef = useRef<string>('');
   const watchSessionRef = useRef<string>('');
   const onSetFlagRef = useRef(onSetScreenSharingFlag);
-  const rcStateRef = useRef<RemoteControlState>('idle');
-  const rcControllerUidRef = useRef<string | null>(null);
-  const lastPointerSendRef = useRef(0);
-  const eventSeqRef = useRef(1);
 
   const senderPeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
-  const senderChannelsRef = useRef<Map<string, RTCDataChannel>>(new Map());
   const senderPendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const senderSessionsRef = useRef<Map<string, string>>(new Map());
 
   const viewerPeerRef = useRef<RTCPeerConnection | null>(null);
-  const viewerChannelRef = useRef<RTCDataChannel | null>(null);
   const viewerPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
 
   const processedIdsRef = useRef<Set<string>>(new Set());
@@ -190,200 +115,19 @@ export function useScreenShare({
     onSetFlagRef.current = onSetScreenSharingFlag;
   }, [onSetScreenSharingFlag]);
 
-  useEffect(() => {
-    rcStateRef.current = rcState;
-  }, [rcState]);
-
-  const pushRipple = useCallback((x: number, y: number, button: 'left' | 'right' | 'dbl') => {
-    const id = ++eventSeqRef.current;
-    setRcRipples((prev) => [...prev.slice(-8), { id, x, y, button }]);
-    setTimeout(() => {
-      setRcRipples((prev) => prev.filter((r) => r.id !== id));
-    }, 900);
-  }, []);
-
-  const pushEvent = useCallback((label: string) => {
-    const id = ++eventSeqRef.current;
-    setRcLastEvent({ id, label });
-    setTimeout(() => {
-      setRcLastEvent((prev) => (prev?.id === id ? null : prev));
-    }, 2400);
-  }, []);
-
-  const resetRemoteControl = useCallback(() => {
-    rcControllerUidRef.current = null;
-    setRcState('idle');
-    setRcPeerName('');
-    setRcRemotePointer(null);
-    setRcRipples([]);
-    setRcDrawSegments([]);
-    setRcLastEvent(null);
-  }, []);
-
-  const handleControlMessage = useCallback(
-    (peerUid: string, raw: string, isSenderSide: boolean) => {
-      let msg: RemoteControlMessage;
-      try {
-        msg = JSON.parse(raw) as RemoteControlMessage;
-      } catch {
-        return;
-      }
-
-      if (msg.type === 'rc:request' && isSenderSide) {
-        rcControllerUidRef.current = peerUid;
-        setRcPeerName(msg.fromName || 'عضو');
-        setRcState('pending-incoming');
-        return;
-      }
-
-      if (msg.type === 'rc:approve' && !isSenderSide) {
-        setRcState('active');
-        pushEvent('تمت الموافقة على التحكم عن بُعد');
-        return;
-      }
-
-      if (msg.type === 'rc:deny' && !isSenderSide) {
-        resetRemoteControl();
-        setScreenError('تم رفض طلب التحكم عن بُعد.');
-        return;
-      }
-
-      if (msg.type === 'rc:revoke') {
-        if (!isSenderSide || rcControllerUidRef.current === peerUid) {
-          resetRemoteControl();
-          pushEvent('تم إيقاف التحكم عن بُعد');
-        }
-        return;
-      }
-
-      // Only accept live interaction events from an active approved controller
-      if (isSenderSide && (rcStateRef.current !== 'active' || rcControllerUidRef.current !== peerUid)) {
-        return;
-      }
-
-      if (msg.type === 'rc:pointer') {
-        setRcRemotePointer(
-          msg.active
-            ? {
-                x: Math.max(0, Math.min(1, msg.x)),
-                y: Math.max(0, Math.min(1, msg.y)),
-                active: true,
-                name: msg.name,
-              }
-            : null
-        );
-        return;
-      }
-
-      if (msg.type === 'rc:click') {
-        pushRipple(msg.x, msg.y, msg.button);
-        const label =
-          msg.button === 'right'
-            ? 'نقر بزر الفأرة الأيمن'
-            : msg.button === 'dbl'
-              ? 'نقر مزدوج'
-              : 'نقر بالزر الأيسر';
-        pushEvent(label);
-        return;
-      }
-
-      if (msg.type === 'rc:scroll') {
-        pushEvent(msg.dy > 0 ? 'تمرير للأسفل' : 'تمرير للأعلى');
-        return;
-      }
-
-      if (msg.type === 'rc:key') {
-        pushEvent(`مفتاح: ${msg.key}`);
-        return;
-      }
-
-      if (msg.type === 'rc:text') {
-        const clean = String(msg.text || '').slice(0, 1000);
-        if (clean) {
-          setRcReceivedText(clean);
-          pushEvent('تم استلام نص من المتحكّم');
-        }
-        return;
-      }
-
-      if (msg.type === 'rc:draw') {
-        const id = ++eventSeqRef.current;
-        setRcDrawSegments((prev) => [
-          ...prev.slice(-180),
-          { id, x1: msg.x1, y1: msg.y1, x2: msg.x2, y2: msg.y2, color: msg.color || '#f23f43' },
-        ]);
-        return;
-      }
-
-      if (msg.type === 'rc:clear-draw') {
-        setRcDrawSegments([]);
-      }
-    },
-    [pushEvent, pushRipple, resetRemoteControl]
-  );
-
-  const sendToViewerChannel = useCallback((msg: RemoteControlMessage) => {
-    const ch = viewerChannelRef.current;
-    if (ch && ch.readyState === 'open') {
-      try {
-        ch.send(JSON.stringify(msg));
-        return true;
-      } catch {
-        return false;
-      }
+  const closeSenderPeer = useCallback((viewerUid: string) => {
+    const pc = senderPeersRef.current.get(viewerUid);
+    if (pc) {
+      pc.onicecandidate = null;
+      pc.onconnectionstatechange = null;
+      pc.close();
+      senderPeersRef.current.delete(viewerUid);
     }
-    return false;
+    senderPendingIceRef.current.delete(viewerUid);
+    senderSessionsRef.current.delete(viewerUid);
   }, []);
-
-  const sendToControllerChannel = useCallback((msg: RemoteControlMessage) => {
-    const target = rcControllerUidRef.current;
-    if (!target) return false;
-    const ch = senderChannelsRef.current.get(target);
-    if (ch && ch.readyState === 'open') {
-      try {
-        ch.send(JSON.stringify(msg));
-        return true;
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  }, []);
-
-  const closeSenderPeer = useCallback(
-    (viewerUid: string) => {
-      const ch = senderChannelsRef.current.get(viewerUid);
-      if (ch) {
-        ch.onmessage = null;
-        ch.onopen = null;
-        ch.onclose = null;
-        ch.close();
-        senderChannelsRef.current.delete(viewerUid);
-      }
-      const pc = senderPeersRef.current.get(viewerUid);
-      if (pc) {
-        pc.onicecandidate = null;
-        pc.onconnectionstatechange = null;
-        pc.close();
-        senderPeersRef.current.delete(viewerUid);
-      }
-      senderPendingIceRef.current.delete(viewerUid);
-      senderSessionsRef.current.delete(viewerUid);
-      if (rcControllerUidRef.current === viewerUid) {
-        resetRemoteControl();
-      }
-    },
-    [resetRemoteControl]
-  );
 
   const closeAllSenderPeers = useCallback(() => {
-    senderChannelsRef.current.forEach((ch) => {
-      ch.onmessage = null;
-      ch.onopen = null;
-      ch.onclose = null;
-      ch.close();
-    });
-    senderChannelsRef.current.clear();
     senderPeersRef.current.forEach((pc) => {
       pc.onicecandidate = null;
       pc.onconnectionstatechange = null;
@@ -392,21 +136,12 @@ export function useScreenShare({
     senderPeersRef.current.clear();
     senderPendingIceRef.current.clear();
     senderSessionsRef.current.clear();
-    resetRemoteControl();
-  }, [resetRemoteControl]);
+  }, []);
 
   const stopWatching = useCallback(() => {
-    if (viewerChannelRef.current) {
-      viewerChannelRef.current.onmessage = null;
-      viewerChannelRef.current.onopen = null;
-      viewerChannelRef.current.onclose = null;
-      viewerChannelRef.current.close();
-      viewerChannelRef.current = null;
-    }
     if (viewerPeerRef.current) {
       viewerPeerRef.current.onicecandidate = null;
       viewerPeerRef.current.ontrack = null;
-      viewerPeerRef.current.ondatachannel = null;
       viewerPeerRef.current.onconnectionstatechange = null;
       viewerPeerRef.current.close();
       viewerPeerRef.current = null;
@@ -417,9 +152,7 @@ export function useScreenShare({
     setWatchingUid(null);
     setRemoteStream(null);
     setStreamStatus('idle');
-    setRcDataReady(false);
-    resetRemoteControl();
-  }, [resetRemoteControl]);
+  }, []);
 
   const stopScreenShare = useCallback(async () => {
     closeAllSenderPeers();
@@ -432,7 +165,6 @@ export function useScreenShare({
     setIsSharing(false);
     setHasShareAudio(false);
     setShareAudioEnabled(true);
-    setRcDataReady(false);
     try {
       await onSetFlagRef.current(false);
     } catch {
@@ -453,23 +185,6 @@ export function useScreenShare({
       senderSessionsRef.current.set(viewerUid, sessionId);
       const pc = new RTCPeerConnection(RTC_CONFIG);
       senderPeersRef.current.set(viewerUid, pc);
-
-      // Attach AnyDesk-style Remote Control DataChannel
-      const dc = pc.createDataChannel('remote-control', { ordered: true });
-      senderChannelsRef.current.set(viewerUid, dc);
-      dc.onopen = () => {
-        setRcDataReady(true);
-      };
-      dc.onclose = () => {
-        if (rcControllerUidRef.current === viewerUid) {
-          resetRemoteControl();
-        }
-      };
-      dc.onmessage = (event) => {
-        if (typeof event.data === 'string') {
-          handleControlMessage(viewerUid, event.data, true);
-        }
-      };
 
       stream.getTracks().forEach((track) => {
         pc.addTrack(track, stream);
@@ -510,7 +225,7 @@ export function useScreenShare({
         closeSenderPeer(viewerUid);
       }
     },
-    [closeSenderPeer, handleControlMessage, resetRemoteControl]
+    [closeSenderPeer]
   );
 
   const watchStream = useCallback(
@@ -668,105 +383,6 @@ export function useScreenShare({
     setShareAudioEnabled(next);
   }, [shareAudioEnabled]);
 
-  // Remote Control actions
-  const requestControl = useCallback(
-    (myName: string) => {
-      if (!sendToViewerChannel({ type: 'rc:request', fromName: myName })) {
-        setScreenError('قناة التحكم المباشر غير جاهزة بعد. انتظر لحظة حتى يكتمل الاتصال بالبث.');
-        return;
-      }
-      setRcState('pending-outgoing');
-    },
-    [sendToViewerChannel]
-  );
-
-  const approveControl = useCallback(() => {
-    if (sendToControllerChannel({ type: 'rc:approve' })) {
-      setRcState('active');
-    }
-  }, [sendToControllerChannel]);
-
-  const denyControl = useCallback(() => {
-    sendToControllerChannel({ type: 'rc:deny' });
-    resetRemoteControl();
-  }, [sendToControllerChannel, resetRemoteControl]);
-
-  const revokeControl = useCallback(() => {
-    if (isSharing) {
-      sendToControllerChannel({ type: 'rc:revoke' });
-    } else {
-      sendToViewerChannel({ type: 'rc:revoke' });
-    }
-    resetRemoteControl();
-  }, [isSharing, sendToControllerChannel, sendToViewerChannel, resetRemoteControl]);
-
-  const sendPointer = useCallback(
-    (x: number, y: number, active: boolean, myName: string) => {
-      if (rcStateRef.current !== 'active' || isSharing) return;
-      const now = Date.now();
-      if (active && now - lastPointerSendRef.current < 32) return;
-      lastPointerSendRef.current = now;
-      sendToViewerChannel({ type: 'rc:pointer', x, y, active, name: myName });
-    },
-    [isSharing, sendToViewerChannel]
-  );
-
-  const sendClick = useCallback(
-    (x: number, y: number, button: 'left' | 'right' | 'dbl') => {
-      if (rcStateRef.current !== 'active' || isSharing) return;
-      pushRipple(x, y, button);
-      sendToViewerChannel({ type: 'rc:click', x, y, button });
-    },
-    [isSharing, pushRipple, sendToViewerChannel]
-  );
-
-  const sendScroll = useCallback(
-    (x: number, y: number, dy: number) => {
-      if (rcStateRef.current !== 'active' || isSharing) return;
-      sendToViewerChannel({ type: 'rc:scroll', x, y, dy });
-    },
-    [isSharing, sendToViewerChannel]
-  );
-
-  const sendKey = useCallback(
-    (key: string) => {
-      if (rcStateRef.current !== 'active' || isSharing) return;
-      sendToViewerChannel({ type: 'rc:key', key });
-      pushEvent(`تم إرسال المفتاح: ${key}`);
-    },
-    [isSharing, pushEvent, sendToViewerChannel]
-  );
-
-  const sendRemoteText = useCallback(
-    (text: string) => {
-      const clean = text.trim().slice(0, 1000);
-      if (!clean || rcStateRef.current !== 'active' || isSharing) return;
-      if (sendToViewerChannel({ type: 'rc:text', text: clean })) {
-        pushEvent('تم إرسال النص للطرف الآخر');
-      }
-    },
-    [isSharing, pushEvent, sendToViewerChannel]
-  );
-
-  const sendDrawSegment = useCallback(
-    (x1: number, y1: number, x2: number, y2: number, color: string) => {
-      if (rcStateRef.current !== 'active' || isSharing) return;
-      const id = ++eventSeqRef.current;
-      setRcDrawSegments((prev) => [...prev.slice(-180), { id, x1, y1, x2, y2, color }]);
-      sendToViewerChannel({ type: 'rc:draw', x1, y1, x2, y2, color });
-    },
-    [isSharing, sendToViewerChannel]
-  );
-
-  const clearRemoteDraw = useCallback(() => {
-    setRcDrawSegments([]);
-    if (isSharing) {
-      sendToControllerChannel({ type: 'rc:clear-draw' });
-    } else {
-      sendToViewerChannel({ type: 'rc:clear-draw' });
-    }
-  }, [isSharing, sendToControllerChannel, sendToViewerChannel]);
-
   const serverId = connectedVoice?.serverId || null;
   const channelId = connectedVoice?.channelId || null;
 
@@ -781,42 +397,17 @@ export function useScreenShare({
     const handleIncomingOffer = async (sig: VoiceSignalDoc) => {
       if (watchingUidRef.current !== sig.fromUid) return;
 
-      if (viewerChannelRef.current) {
-        viewerChannelRef.current.onmessage = null;
-        viewerChannelRef.current.onopen = null;
-        viewerChannelRef.current.onclose = null;
-        viewerChannelRef.current.close();
-        viewerChannelRef.current = null;
-      }
       if (viewerPeerRef.current) {
         viewerPeerRef.current.onicecandidate = null;
         viewerPeerRef.current.ontrack = null;
-        viewerPeerRef.current.ondatachannel = null;
         viewerPeerRef.current.onconnectionstatechange = null;
         viewerPeerRef.current.close();
       }
       viewerPendingIceRef.current = [];
       watchSessionRef.current = sig.streamSessionId;
-      setRcDataReady(false);
 
       const pc = new RTCPeerConnection(RTC_CONFIG);
       viewerPeerRef.current = pc;
-
-      pc.ondatachannel = (event) => {
-        if (event.channel.label !== 'remote-control') return;
-        const dc = event.channel;
-        viewerChannelRef.current = dc;
-        dc.onopen = () => setRcDataReady(true);
-        dc.onclose = () => {
-          setRcDataReady(false);
-          resetRemoteControl();
-        };
-        dc.onmessage = (msgEv) => {
-          if (typeof msgEv.data === 'string') {
-            handleControlMessage(sig.fromUid, msgEv.data, false);
-          }
-        };
-      };
 
       pc.ontrack = (event) => {
         const incomingStream = event.streams[0];
@@ -886,8 +477,14 @@ export function useScreenShare({
           .sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
 
         docs.forEach((sig) => {
-          // Leave WebRTC voice-audio mesh signals for useVoiceAudio
-          if (sig.streamSessionId?.startsWith('aud_')) return;
+          // Leave WebRTC voice-audio mesh and soundboard signals for their listeners
+          if (
+            sig.streamSessionId?.startsWith('aud_') ||
+            sig.streamSessionId?.startsWith('snd_') ||
+            sig.type === 'sound'
+          ) {
+            return;
+          }
           if (processedIdsRef.current.has(sig.id)) return;
           processedIdsRef.current.add(sig.id);
 
@@ -966,7 +563,7 @@ export function useScreenShare({
       unsub();
       processedIdsRef.current.clear();
     };
-  }, [uid, serverId, channelId, createSenderOffer, handleControlMessage, resetRemoteControl]);
+  }, [uid, serverId, channelId, createSenderOffer]);
 
   useEffect(() => {
     if (!serverId || !channelId) {
@@ -1032,14 +629,6 @@ export function useScreenShare({
     quality,
     shareAudioEnabled,
     hasShareAudio,
-    rcState,
-    rcPeerName,
-    rcDataReady,
-    rcRemotePointer,
-    rcRipples,
-    rcDrawSegments,
-    rcLastEvent,
-    rcReceivedText,
     startScreenShare,
     stopScreenShare,
     changeScreenSource,
@@ -1048,17 +637,5 @@ export function useScreenShare({
     watchStream,
     stopWatching,
     clearError: () => setScreenError(null),
-    requestControl,
-    approveControl,
-    denyControl,
-    revokeControl,
-    sendPointer,
-    sendClick,
-    sendScroll,
-    sendKey,
-    sendRemoteText,
-    sendDrawSegment,
-    clearRemoteDraw,
-    clearReceivedText: () => setRcReceivedText(null),
   };
 }

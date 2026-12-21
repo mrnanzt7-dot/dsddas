@@ -8,19 +8,25 @@ import {
   Image as ImageIcon,
   Loader2,
   MessageCircle,
+  Mic,
   Paperclip,
   PhoneCall,
+  Search,
   SendHorizontal,
   SmilePlus,
   Sparkles,
+  Square,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
+import { useSiteAdmin } from '../lib/adminContext';
 import { formatFileSize, prepareAttachmentFile, PreparedAttachment } from '../lib/attachments';
 import { loadDmAttachmentDataUrl } from '../lib/firestoreActions';
 import { getGiftMeta, GiftKind, loadClaimedGiftCodes, parseGiftToken } from '../lib/preferences';
 import { containsExternalEmoji, stripExternalEmojis } from '../lib/shopCatalog';
 import { DmMessageDoc, DmThreadDoc, formatMessageTime, LIMITS } from '../types/chat';
+import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 import { MessageContent } from './MessageContent';
 import { ShopEmojiPicker } from './ShopEmojiPicker';
@@ -48,6 +54,12 @@ interface DmChatAreaProps {
   onOpenShop?: () => void;
   enterToSend?: boolean;
   onClaimGift?: (kind: GiftKind, code: string) => Promise<void>;
+  isSiteOwner?: boolean;
+  onGiveCoinsToFriend?: (target: {
+    uid: string;
+    displayName: string;
+    photoURL: string;
+  }) => void;
 }
 
 interface AttachmentViewProps {
@@ -123,6 +135,37 @@ const AttachmentView: React.FC<AttachmentViewProps> = ({ msg, onOpenLightbox }) 
     );
   }
 
+  if (msg.attachmentType?.startsWith('audio/')) {
+    return (
+      <div className="mt-2 flex max-w-sm items-center gap-3 rounded-2xl border border-[#5865f2]/25 bg-[#202024] p-2.5">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#5865f2]/20 text-[#a5b4fc]">
+          <Mic className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="mb-1 flex items-center justify-between gap-2 text-[11px] font-semibold text-[#cbd5e1]">
+            <span>رسالة صوتية</span>
+            <span className="font-mono text-[10px] text-[#64748b] tabular-nums">{sizeLabel}</span>
+          </div>
+          {loading ? (
+            <div className="flex items-center gap-1.5 text-[11px] text-[#949ba4]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#5865f2]" />
+              <span>جارٍ تحميل الصوت...</span>
+            </div>
+          ) : url ? (
+            <audio
+              controls
+              preload="metadata"
+              src={url}
+              className="h-8 w-full max-w-[240px]"
+            />
+          ) : (
+            <span className="text-[11px] text-red-300">{error || 'تعذر تحميل الرسالة الصوتية'}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="mt-2 flex max-w-xs items-center gap-3 rounded-xl border border-white/[0.08] bg-[#202024] p-3">
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#5865f2]/20 text-[#99a5ff]">
@@ -165,6 +208,8 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
   onOpenShop,
   enterToSend = true,
   onClaimGift,
+  isSiteOwner = false,
+  onGiveCoinsToFriend,
 }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -174,20 +219,72 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
   const [dragging, setDragging] = useState(false);
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [claimedCodes, setClaimedCodes] = useState<string[]>(() => loadClaimedGiftCodes(currentUserId));
+  const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const [claimingCode, setClaimingCode] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const cancelRecordRef = useRef(false);
+
+  const stopRecordingTracks = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (recordStreamRef.current) {
+      recordStreamRef.current.getTracks().forEach((t) => t.stop());
+      recordStreamRef.current = null;
+    }
+    recorderRef.current = null;
+    recordChunksRef.current = [];
+    setRecording(false);
+    setRecordSeconds(0);
+  };
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, thread?.id]);
+    return () => {
+      cancelRecordRef.current = true;
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      stopRecordingTracks();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages.length, thread?.id, searchQuery]);
 
   useEffect(() => {
     setPendingAttachment(null);
     setUploadError(null);
+    setShowSearch(false);
+    setSearchQuery('');
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      cancelRecordRef.current = true;
+      try {
+        recorderRef.current.stop();
+      } catch {
+        // ignore
+      }
+    }
+    stopRecordingTracks();
   }, [thread?.id]);
 
   if (!thread) {
@@ -208,6 +305,105 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
   const otherId = isA ? thread.userBId : thread.userAId;
   const otherName = isA ? thread.userBName : thread.userAName;
   const otherAvatar = isA ? thread.userBAvatar : thread.userAAvatar;
+
+  const startVoiceNote = async () => {
+    if (recording || sending || preparing) return;
+    setUploadError(null);
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setUploadError('متصفحك لا يدعم تسجيل الرسائل الصوتية.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const mimeType = preferredTypes.find((t) => {
+        try {
+          return MediaRecorder.isTypeSupported(t);
+        } catch {
+          return false;
+        }
+      });
+      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recordStreamRef.current = stream;
+      recorderRef.current = rec;
+      recordChunksRef.current = [];
+      cancelRecordRef.current = false;
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordChunksRef.current.push(ev.data);
+        }
+      };
+
+      rec.onstop = async () => {
+        const shouldCancel = cancelRecordRef.current;
+        const resolvedType = (rec.mimeType || mimeType || 'audio/webm').split(';')[0];
+        const blob = new Blob(recordChunksRef.current, { type: resolvedType });
+        stopRecordingTracks();
+        if (shouldCancel || blob.size < 200) return;
+        const ext = resolvedType.includes('mp4') ? 'm4a' : resolvedType.includes('ogg') ? 'ogg' : 'webm';
+        const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: resolvedType });
+        setPreparing(true);
+        try {
+          const prepared = await prepareAttachmentFile(file);
+          setSending(true);
+          await onSendAttachment('', prepared);
+        } catch (err) {
+          setUploadError(err instanceof Error ? err.message : 'تعذر إرسال الرسالة الصوتية.');
+        } finally {
+          setPreparing(false);
+          setSending(false);
+        }
+      };
+
+      rec.start(250);
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => {
+          const next = s + 1;
+          if (next >= 60) {
+            if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+              recorderRef.current.stop();
+            }
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      stopRecordingTracks();
+      setUploadError('يرجى السماح بالوصول للميكروفون لتسجيل رسالة صوتية.');
+    }
+  };
+
+  const stopAndSendVoiceNote = () => {
+    cancelRecordRef.current = false;
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    } else {
+      stopRecordingTracks();
+    }
+  };
+
+  const cancelVoiceNote = () => {
+    cancelRecordRef.current = true;
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    } else {
+      stopRecordingTracks();
+    }
+  };
+
+  const filteredMessages = searchQuery.trim()
+    ? messages.filter((m) => {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          (m.content || '').toLowerCase().includes(q) ||
+          (m.authorName || '').toLowerCase().includes(q) ||
+          (m.attachmentName || '').toLowerCase().includes(q)
+        );
+      })
+    : messages;
 
   const handleFilePicked = async (file: File | null | undefined) => {
     if (!file) return;
@@ -315,11 +511,63 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
       {/* Header with Call button */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#1a1a1e]/95 px-5 backdrop-blur-sm">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Avatar src={otherAvatar} name={otherName} size="xs" status="online" ringColor="border-[#1a1a1e]" />
-          <h1 className="truncate font-display text-[15px] font-bold text-[#f1f5f9]">{otherName}</h1>
+          <Avatar
+            src={otherAvatar}
+            name={otherName}
+            size="xs"
+            status="online"
+            ringColor="border-[#1a1a1e]"
+            isAdmin={Boolean(siteAdminUid && otherId === siteAdminUid)}
+          />
+          <h1
+            className={`truncate font-display text-[15px] font-bold ${
+              siteAdminUid && otherId === siteAdminUid ? 'text-amber-200' : 'text-[#f1f5f9]'
+            }`}
+          >
+            {otherName}
+          </h1>
+          {siteAdminUid && otherId === siteAdminUid && (
+            <AdminCrownBadge label={siteAdminLabel} compact />
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowSearch((v) => {
+                if (v) setSearchQuery('');
+                return !v;
+              });
+            }}
+            title="بحث في المحادثة"
+            aria-label="بحث في المحادثة"
+            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+              showSearch
+                ? 'bg-[#5865f2] text-white'
+                : 'bg-[#202024] text-[#949ba4] hover:bg-[#2a2a2f] hover:text-white'
+            }`}
+          >
+            <Search className="h-4 w-4" />
+          </button>
+          {isSiteOwner && onGiveCoinsToFriend && (
+            <button
+              type="button"
+              onClick={() =>
+                onGiveCoinsToFriend({
+                  uid: otherId,
+                  displayName: otherName,
+                  photoURL: otherAvatar,
+                })
+              }
+              title="إدارة الكوينز والنيترو لهذا العضو"
+              aria-label="إدارة الكوينز والنيترو لهذا العضو"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-400/15 px-3 text-xs font-semibold text-amber-300 ring-1 ring-amber-400/30 transition-colors hover:bg-amber-400 hover:text-[#121214]"
+            >
+              <Coins className="h-4 w-4" />
+              <span className="hidden sm:inline">كوينز / نيترو</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={isCallingThisFriend}
@@ -341,32 +589,97 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
         </div>
       </header>
 
+      {showSearch && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-white/[0.06] bg-[#161619] px-5 py-2">
+          <Search className="h-4 w-4 shrink-0 text-[#64748b]" />
+          <input
+            type="text"
+            autoFocus
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ابحث في رسائل هذه المحادثة..."
+            className="flex-1 bg-transparent text-xs text-[#f1f5f9] placeholder-[#64748b] outline-none"
+          />
+          {searchQuery.trim() && (
+            <span className="font-mono text-[10px] text-[#949ba4] tabular-nums">
+              {filteredMessages.length} نتيجة
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setSearchQuery('');
+              setShowSearch(false);
+            }}
+            aria-label="إغلاق البحث"
+            className="rounded-lg p-1 text-[#949ba4] hover:bg-white/[0.08] hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Messages */}
       <div className="custom-scroll flex-1 overflow-y-auto px-5 py-5">
         <div className="mb-6 border-b border-white/[0.06] pb-5">
-          <Avatar src={otherAvatar} name={otherName} size="xl" />
-          <h2 className="mt-3 font-display text-2xl font-bold text-[#f1f5f9]">{otherName}</h2>
+          <Avatar
+            src={otherAvatar}
+            name={otherName}
+            size="xl"
+            isAdmin={Boolean(siteAdminUid && otherId === siteAdminUid)}
+          />
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <h2
+              className={`font-display text-2xl font-bold ${
+                siteAdminUid && otherId === siteAdminUid ? 'text-amber-200' : 'text-[#f1f5f9]'
+              }`}
+            >
+              {otherName}
+            </h2>
+            {siteAdminUid && otherId === siteAdminUid && (
+              <AdminCrownBadge label={siteAdminLabel} />
+            )}
+          </div>
           <p className="mt-1 text-sm text-[#8b96ad]">
             هذه بداية محادثتك الخاصة مع {otherName}. يمكنك إرسال الصور والملفات أو الاتصال به صوتياً.
           </p>
         </div>
 
         <div className="space-y-3">
-          {messages.map((msg) => {
+          {searchQuery.trim() && filteredMessages.length === 0 && (
+            <div className="rounded-xl border border-white/[0.06] bg-[#202024] p-6 text-center text-xs text-[#949ba4]">
+              لا توجد رسائل مطابقة لعبارة «{searchQuery.trim()}».
+            </div>
+          )}
+          {filteredMessages.map((msg) => {
             const gift = msg.content ? parseGiftToken(msg.content) : null;
             const giftMeta = gift ? getGiftMeta(gift.kind) : null;
             const isGiftMine = msg.authorId === currentUserId;
             const isGiftClaimed = gift ? claimedCodes.includes(gift.code) : false;
+            const isAuthorAdmin = Boolean(siteAdminUid && msg.authorId === siteAdminUid);
 
             return (
             <div
               key={msg.id}
               className="chat-msg-row animate-message-in flex items-start gap-3 rounded-xl px-2 py-1 hover:bg-[#242429]/60"
             >
-              <Avatar src={msg.authorAvatar} name={msg.authorName} size="md" className="mt-0.5" />
+              <Avatar
+                src={msg.authorAvatar}
+                name={msg.authorName}
+                size="md"
+                className="mt-0.5"
+                isAdmin={isAuthorAdmin}
+              />
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-[14px] font-semibold text-[#f1f5f9]">{msg.authorName}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`text-[14px] font-semibold ${
+                      isAuthorAdmin ? 'text-amber-200' : 'text-[#f1f5f9]'
+                    }`}
+                  >
+                    {msg.authorName}
+                  </span>
+                  {isAuthorAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
                   <span className="font-mono text-[11px] tabular-nums text-[#64748b]">
                     {formatMessageTime(msg.createdAt)}
                   </span>
@@ -532,6 +845,38 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
           </div>
         )}
 
+        {recording ? (
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-[#22191c] px-4 py-2.5">
+            <div className="flex items-center gap-2.5">
+              <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
+              <span className="text-xs font-bold text-red-200">جارٍ تسجيل رسالة صوتية...</span>
+              <span className="font-mono text-xs font-semibold text-white tabular-nums">
+                {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, '0')} / 1:00
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={cancelVoiceNote}
+                title="إلغاء التسجيل"
+                aria-label="إلغاء التسجيل"
+                className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.08] text-red-300 transition-colors hover:bg-red-500/20 hover:text-red-200"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={stopAndSendVoiceNote}
+                title="إرسال الرسالة الصوتية"
+                aria-label="إرسال الرسالة الصوتية"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#23a55a] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#1d8e4c]"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                <span>إرسال</span>
+              </button>
+            </div>
+          </div>
+        ) : (
         <form
           onSubmit={handleSubmit}
           className="flex items-end gap-2 rounded-2xl border border-white/[0.08] bg-[#222226] px-3 py-2 transition-colors focus-within:border-[#5865f2]/50"
@@ -563,6 +908,16 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
               className="flex h-8 w-8 items-center justify-center rounded-lg text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-white"
             >
               <SmilePlus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={startVoiceNote}
+              disabled={sending || preparing}
+              title="تسجيل رسالة صوتية"
+              aria-label="تسجيل رسالة صوتية"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-[#23a55a] disabled:opacity-40"
+            >
+              <Mic className="h-4 w-4" />
             </button>
           </div>
 
@@ -607,6 +962,7 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
             )}
           </button>
         </form>
+        )}
       </div>
 
       {/* Image Lightbox Modal */}

@@ -293,6 +293,62 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "active", "expiresAtMs", "grantedBy", "updatedAt"]
+    },
+    "SiteAdminMarker": {
+      "title": "SiteAdminMarker",
+      "description": "Public non-PII marker storing the site admin UID and display label so all users see the admin crown.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "label", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Admin-created gift coupon code granting coins, temporary Nitro, a shop item, or a gift card.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "coins": { "type": "number" },
+        "nitroMinutes": { "type": "number" },
+        "itemId": { "type": "string", "maxLength": 64 },
+        "giftKind": { "type": "string", "enum": ["none", "nitro5", "nitro10", "coins50"] },
+        "maxUses": { "type": "number" },
+        "usedCount": { "type": "number" },
+        "expiresAtMs": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "title", "coins", "nitroMinutes", "itemId", "giftKind", "maxUses", "usedCount", "expiresAtMs", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CouponRedemption": {
+      "title": "CouponRedemption",
+      "description": "Immutable record preventing duplicate redemption of a coupon by the same user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "code", "displayName", "redeemedAt"]
+    },
+    "PushToken": {
+      "title": "PushToken",
+      "description": "Owner-only FCM registration token for receiving background call and message notifications.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string", "minLength": 20, "maxLength": 500 },
+        "platform": { "type": "string", "enum": ["android", "ios", "desktop", "web"] },
+        "userAgent": { "type": "string", "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "platform", "userAgent", "updatedAt"]
     }
   },
   "firestore": {
@@ -362,11 +418,27 @@
     },
     "/users/{userId}/rewards/{docId}": {
       "schema": { "$ref": "#/entities/UserRewards" },
-      "description": "Per-user shop inventory, coins, quest progress, and temporary quest Nitro."
+      "description": "Per-user shop inventory, coins (site-owner grantable), quest progress, and temporary quest Nitro."
     },
     "/nitroGrants/{userId}": {
       "schema": { "$ref": "#/entities/NitroGrant" },
       "description": "Site-owner-controlled Nitro / 1080p streaming grants."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SiteAdminMarker" },
+      "description": "Public non-PII configuration marker (admin UID for displaying the crown badge)."
+    },
+    "/coupons/{code}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Gift coupon codes created and managed by the site owner."
+    },
+    "/coupons/{code}/redemptions/{userId}": {
+      "schema": { "$ref": "#/entities/CouponRedemption" },
+      "description": "Per-user immutable redemption log preventing double claims."
+    },
+    "/users/{userId}/pushTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/PushToken" },
+      "description": "Owner-only FCM device tokens for background push notifications."
     }
   }
 }

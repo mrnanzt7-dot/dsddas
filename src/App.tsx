@@ -25,11 +25,13 @@ import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { ChannelSidebar } from './components/ChannelSidebar';
 import { ChatArea } from './components/ChatArea';
+import { CouponsModal } from './components/CouponsModal';
 import { DiscoverView } from './components/DiscoverView';
 import { DmChatArea } from './components/DmChatArea';
 import { DmSidebar, HomeSection } from './components/DmSidebar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FriendsHome } from './components/FriendsHome';
+import { CoinTargetUser, GiveCoinsModal } from './components/GiveCoinsModal';
 import { InviteToCallModal } from './components/InviteToCallModal';
 import { MemberSidebar } from './components/MemberSidebar';
 import {
@@ -49,6 +51,7 @@ import { VoiceStage } from './components/VoiceStage';
 import { useDmCall } from './hooks/useDmCall';
 import { useScreenShare } from './hooks/useScreenShare';
 import { useVoiceAudio } from './hooks/useVoiceAudio';
+import { AdminProvider } from './lib/adminContext';
 import {
   auth,
   db,
@@ -64,10 +67,15 @@ import {
   createServer,
   deleteChannel,
   deleteChannelMessage,
+  deleteNitroGrant,
   deleteServer,
+  deleteVoiceSignal,
   editChannelMessage,
   findUserByUsername,
+  grantUserCoins,
   grantUserNitro,
+  heartbeatVoiceChannel,
+  revokeAllUserNitro,
   joinServer,
   joinServerByInviteCode,
   joinVoiceChannel,
@@ -76,6 +84,8 @@ import {
   leaveVoiceChannel,
   listPublicServers,
   openOrCreateDmThread,
+  publishSiteAdminMarker,
+  RedeemCouponResult,
   regenerateInviteCode,
   removeAllJoinedServers,
   saveUserRewards,
@@ -83,6 +93,7 @@ import {
   sendDmCallInviteMessage,
   sendDmMessage,
   sendDmMessageWithAttachment,
+  sendVoiceSignal,
   syncUserProfile,
   togglePinMessage,
   toggleReaction,
@@ -110,6 +121,7 @@ import {
   saveGiftInventory,
   savePreferences,
 } from './lib/preferences';
+import { listenForegroundPush, refreshPushTokenIfEnabled } from './lib/fcm';
 import { ringtone, sendDesktopNotification } from './lib/ringtone';
 import {
   defaultUserRewards,
@@ -124,6 +136,12 @@ import {
   UserRewardsDoc,
 } from './lib/shopCatalog';
 import {
+  getSoundboardMeta,
+  loadPeerVolumes,
+  playSoundboardEffect,
+  savePeerVolume,
+} from './lib/soundboard';
+import {
   CallSessionDoc,
   ChannelDoc,
   ChannelMessageDoc,
@@ -131,6 +149,7 @@ import {
   DmMessageDoc,
   DmThreadDoc,
   JoinedServerRef,
+  makeSafeId,
   MemberRole,
   ReactionKey,
   ServerDoc,
@@ -138,6 +157,7 @@ import {
   UserPublicProfile,
   UserStatus,
   VoiceParticipantDoc,
+  VoiceSignalDoc,
 } from './types/chat';
 
 type ModalState =
@@ -151,6 +171,7 @@ type ModalState =
   | { type: 'profileSettings' }
   | { type: 'findUser' }
   | { type: 'inviteToCall'; serverId: string; serverName: string; channelId: string; channelName: string; inviteCode?: string }
+  | { type: 'giveCoins'; target?: CoinTargetUser | null }
   | {
       type: 'confirm';
       title: string;
@@ -163,10 +184,11 @@ type ModalState =
 const RemoteAudioPlayer: React.FC<{
   stream: MediaStream;
   deafened: boolean;
+  volume: number;
   playTrigger: number;
   onBlocked: () => void;
   onPlaying: () => void;
-}> = ({ stream, deafened, playTrigger, onBlocked, onPlaying }) => {
+}> = ({ stream, deafened, volume, playTrigger, onBlocked, onPlaying }) => {
   const ref = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -176,7 +198,7 @@ const RemoteAudioPlayer: React.FC<{
       el.srcObject = stream;
     }
     el.muted = deafened;
-    el.volume = 1;
+    el.volume = Math.max(0, Math.min(1, volume));
     if (deafened) return;
 
     const p = el.play();
@@ -191,7 +213,7 @@ const RemoteAudioPlayer: React.FC<{
         }
       });
     }
-  }, [stream, deafened, playTrigger, onBlocked, onPlaying]);
+  }, [stream, deafened, volume, playTrigger, onBlocked, onPlaying]);
 
   return <audio ref={ref} autoPlay playsInline className="hidden" />;
 };
@@ -223,6 +245,9 @@ function MajlisApp() {
   const [rewards, setRewards] = useState<UserRewardsDoc>(() => defaultUserRewards('anon'));
   const [myNitroGrant, setMyNitroGrant] = useState<NitroGrantDoc | null>(null);
   const [allNitroGrants, setAllNitroGrants] = useState<NitroGrantDoc[]>([]);
+  const [siteAdminUid, setSiteAdminUid] = useState<string | null>(null);
+  const [siteAdminLabel, setSiteAdminLabel] = useState<string>('أدمن');
+  const [couponsModal, setCouponsModal] = useState<{ tab: 'redeem' | 'manage' } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const [voiceParticipantsByChannel, setVoiceParticipantsByChannel] = useState<
@@ -236,6 +261,8 @@ function MajlisApp() {
   const [deafened, setDeafened] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [audioPlayTrigger, setAudioPlayTrigger] = useState(0);
+  const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>(() => loadPeerVolumes());
+  const playedSoundIdsRef = useRef<Set<string>>(new Set());
 
   const [modal, setModal] = useState<ModalState>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -251,10 +278,19 @@ function MajlisApp() {
   const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
   const confirmationResultRef = useRef<ConfirmationResult | null>(null);
   const lastNotifiedCallIdRef = useRef<string | null>(null);
+  const connectedVoiceRef = useRef(connectedVoice);
+  const profileRef = useRef(profile);
+  const mutedStateRef = useRef(muted);
+  const deafenedStateRef = useRef(deafened);
+  const activeDmCallRef = useRef<CallSessionDoc | null>(null);
+  const outgoingCallRef = useRef<CallSessionDoc | null>(null);
+  const joiningVoiceRef = useRef(false);
+  const evictedGhostKeysRef = useRef<Set<string>>(new Set());
   const dmThreadsInitRef = useRef(false);
   const dmLastTsMapRef = useRef<Record<string, number>>({});
   const activeDmThreadIdRef = useRef<string | null>(null);
   const prefsRef = useRef<AppPreferences>(prefs);
+  const cosmeticsRef = useRef<EquippedCosmetics>(cosmetics);
 
   useEffect(() => {
     prefsRef.current = prefs;
@@ -344,13 +380,16 @@ function MajlisApp() {
   useEffect(() => {
     if (!uid) {
       setInventoryGifts([]);
+      cosmeticsRef.current = DEFAULT_COSMETICS;
       setCosmetics(DEFAULT_COSMETICS);
       dmThreadsInitRef.current = false;
       dmLastTsMapRef.current = {};
       return;
     }
     setInventoryGifts(loadGiftInventory(uid));
-    setCosmetics(loadEquippedCosmetics(uid));
+    const loadedCosmetics = loadEquippedCosmetics(uid);
+    cosmeticsRef.current = loadedCosmetics;
+    setCosmetics(loadedCosmetics);
   }, [uid]);
 
   // Subscribe to DM threads (+ desktop notifications / chime on newly arriving messages)
@@ -574,6 +613,83 @@ function MajlisApp() {
     return unsub;
   }, [authReady, uid, isSiteOwner]);
 
+  // Subscribe to public non-PII admin marker so every user sees the golden admin crown
+  useEffect(() => {
+    if (!authReady || !uid) {
+      setSiteAdminUid(null);
+      return;
+    }
+    const adminDocRef = doc(db, 'appConfig', 'admin');
+    const unsub = onSnapshot(
+      adminDocRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { uid?: string; label?: string };
+          const remoteUid = typeof data.uid === 'string' && data.uid ? data.uid : null;
+          setSiteAdminUid(remoteUid);
+          if (typeof data.label === 'string' && data.label.trim()) {
+            setSiteAdminLabel(data.label.trim());
+          }
+          if (isSiteOwner && remoteUid !== uid) {
+            publishSiteAdminMarker(uid, 'أدمن');
+          }
+        } else {
+          setSiteAdminUid(null);
+          if (isSiteOwner) {
+            publishSiteAdminMarker(uid, 'أدمن');
+          }
+        }
+      },
+      () => {
+        if (isSiteOwner) {
+          setSiteAdminUid(uid);
+        }
+      }
+    );
+    return unsub;
+  }, [authReady, uid, isSiteOwner]);
+
+  // Silently refresh FCM push token and handle foreground push messages
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    refreshPushTokenIfEnabled(uid).catch(() => {});
+    let cleanup: (() => void) | null = null;
+    listenForegroundPush((payload) => {
+      const title = payload.notification?.title || payload.data?.title || 'مجلس';
+      const body = payload.notification?.body || payload.data?.body || '';
+      if (prefsRef.current.desktopNotifications && body) {
+        sendDesktopNotification(title, body, { tag: payload.data?.tag });
+      } else if (body) {
+        showToast(`${title}: ${body}`);
+      }
+    }).then((unsub) => {
+      cleanup = unsub;
+    });
+    return () => {
+      if (cleanup) cleanup();
+    };
+  }, [authReady, uid]);
+
+  // Deep-link from tapped background push notification (?dm=<threadId> or ?call=<callId>)
+  useEffect(() => {
+    if (!authReady || !uid || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const dmParam = params.get('dm');
+    const callParam = params.get('call');
+    if (dmParam) {
+      setActiveView('dm');
+      setActiveDmThreadId(dmParam);
+      params.delete('dm');
+      const next = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}`);
+    } else if (callParam) {
+      setActiveView('dm');
+      params.delete('call');
+      const next = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${next ? `?${next}` : ''}`);
+    }
+  }, [authReady, uid]);
+
   // Live ticker for Nitro countdown display
   useEffect(() => {
     const t = window.setInterval(() => setNowTick(Date.now()), 1000);
@@ -686,6 +802,71 @@ function MajlisApp() {
     };
   }, [authReady, uid, activeServerId, voiceChannelIdsKey]);
 
+  // Keep refs fresh for unload/heartbeat/cleanup effects
+  useEffect(() => {
+    connectedVoiceRef.current = connectedVoice;
+  }, [connectedVoice]);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  useEffect(() => {
+    mutedStateRef.current = muted;
+    deafenedStateRef.current = deafened;
+  }, [muted, deafened]);
+
+  useEffect(() => {
+    activeDmCallRef.current = activeDmCall;
+  }, [activeDmCall]);
+
+  useEffect(() => {
+    outgoingCallRef.current = outgoingCall;
+  }, [outgoingCall]);
+
+  // Auto-remove stale ghost participants (>45s since heartbeat) and our own orphan doc after refresh/crash
+  const staleCheckBucket = Math.floor(nowTick / 5000);
+  useEffect(() => {
+    if (!authReady || !uid || !activeServerId) return;
+    const now = Date.now();
+    const myCurrentVoice = connectedVoiceRef.current;
+
+    for (const [chId, list] of Object.entries(voiceParticipantsByChannel)) {
+      for (const p of list) {
+        const updatedMs = p.updatedAt?.toMillis?.();
+        const isSelfOrphan =
+          p.uid === uid &&
+          !joiningVoiceRef.current &&
+          !(myCurrentVoice && myCurrentVoice.serverId === activeServerId && myCurrentVoice.channelId === chId);
+        const isStale = typeof updatedMs === 'number' && updatedMs > 0 && now - updatedMs > 45_000;
+
+        if (!isSelfOrphan && !isStale) continue;
+
+        const key = `${activeServerId}:${chId}:${p.uid}:${updatedMs || 0}`;
+        if (evictedGhostKeysRef.current.has(key)) continue;
+        evictedGhostKeysRef.current.add(key);
+
+        leaveVoiceChannel(p.uid, activeServerId, chId).catch(() => {
+          evictedGhostKeysRef.current.delete(key);
+        });
+      }
+    }
+  }, [authReady, uid, activeServerId, voiceParticipantsByChannel, staleCheckBucket]);
+
+  // Hide stale ghost participants (>35s without heartbeat) from UI and WebRTC immediately
+  const activeVoiceParticipantsByChannel = useMemo(() => {
+    const now = Date.now();
+    const filtered: Record<string, VoiceParticipantDoc[]> = {};
+    for (const [chId, list] of Object.entries(voiceParticipantsByChannel)) {
+      filtered[chId] = list.filter((p) => {
+        const updatedMs = p.updatedAt?.toMillis?.();
+        if (typeof updatedMs !== 'number' || updatedMs <= 0) return true;
+        return now - updatedMs < 35_000;
+      });
+    }
+    return filtered;
+  }, [voiceParticipantsByChannel, staleCheckBucket]);
+
   // Active channel object
   const activeChannel = useMemo(
     () => channels.find((c) => c.id === activeChannelId) || null,
@@ -722,11 +903,11 @@ function MajlisApp() {
     return members.find((m) => m.uid === uid)?.role || null;
   }, [uid, activeServer, members]);
 
-  // Active channel participants for connected voice channel
+  // Active channel participants for connected voice channel (stale ghosts filtered out)
   const connectedVoiceParticipants = useMemo(() => {
     if (!connectedVoice) return [];
-    return voiceParticipantsByChannel[connectedVoice.channelId] || [];
-  }, [connectedVoice, voiceParticipantsByChannel]);
+    return activeVoiceParticipantsByChannel[connectedVoice.channelId] || [];
+  }, [connectedVoice, activeVoiceParticipantsByChannel]);
 
   const setScreenSharingFlag = useCallback(
     async (sharing: boolean) => {
@@ -897,16 +1078,140 @@ function MajlisApp() {
     setAudioPlayTrigger((n) => n + 1);
   }, [voiceAudio]);
 
-  // Leave voice cleanly on tab unload
+  // Voice presence heartbeat (every 10s + on tab wake/online) so active callers never expire
+  useEffect(() => {
+    if (!connectedVoice || !uid) return;
+    const { serverId, channelId } = connectedVoice;
+    let cancelled = false;
+
+    const ping = async () => {
+      if (cancelled) return;
+      const result = await heartbeatVoiceChannel(uid, serverId, channelId);
+      if (result === 'missing' && !cancelled && connectedVoiceRef.current && profileRef.current) {
+        await joinVoiceChannel(
+          profileRef.current,
+          serverId,
+          channelId,
+          mutedStateRef.current,
+          deafenedStateRef.current
+        ).catch(() => {});
+      }
+    };
+
+    const interval = window.setInterval(ping, 10_000);
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        ping();
+      }
+    };
+    window.addEventListener('online', ping);
+    document.addEventListener('visibilitychange', onWake);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.removeEventListener('online', ping);
+      document.removeEventListener('visibilitychange', onWake);
+    };
+  }, [connectedVoice, uid]);
+
+  // Real-time voice channel soundboard receiver
+  useEffect(() => {
+    if (!connectedVoice || !uid) return;
+    const { serverId, channelId } = connectedVoice;
+    const q = query(
+      collection(db, 'servers', serverId, 'channels', channelId, 'voiceSignals'),
+      where('toUid', '==', uid)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        snap.docs.forEach((docSnap) => {
+          const sig = docSnap.data() as VoiceSignalDoc;
+          if (!sig.streamSessionId?.startsWith('snd_') && sig.type !== 'sound') return;
+          if (playedSoundIdsRef.current.has(sig.id)) return;
+          playedSoundIdsRef.current.add(sig.id);
+          deleteVoiceSignal(serverId, channelId, sig.id);
+          try {
+            const parsed = JSON.parse(sig.payload || '{}') as {
+              soundId?: string;
+              senderName?: string;
+            };
+            if (!parsed.soundId) return;
+            if (!deafenedStateRef.current) {
+              playSoundboardEffect(parsed.soundId, 75);
+            }
+            const meta = getSoundboardMeta(parsed.soundId);
+            if (meta) {
+              showToast(`${meta.emoji} ${parsed.senderName || 'صديق'}: ${meta.label}`);
+            }
+          } catch {
+            // ignore malformed sound payload
+          }
+        });
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [connectedVoice, uid, showToast]);
+
+  const handleSetPeerVolume = useCallback((peerUid: string, volume: number) => {
+    setPeerVolumes(savePeerVolume(peerUid, volume));
+  }, []);
+
+  const handleTriggerSoundboard = useCallback(
+    async (soundId: string) => {
+      if (!deafenedStateRef.current) {
+        playSoundboardEffect(soundId, 75);
+      }
+      if (!connectedVoice || !profile) return;
+      const meta = getSoundboardMeta(soundId);
+      const targets = connectedVoiceParticipants.filter((p) => p.uid !== profile.uid);
+      const payload = JSON.stringify({
+        soundId,
+        senderName: profile.displayName,
+      });
+      await Promise.all(
+        targets.map((p) =>
+          sendVoiceSignal(connectedVoice.serverId, connectedVoice.channelId, {
+            fromUid: profile.uid,
+            toUid: p.uid,
+            streamSessionId: makeSafeId('snd'),
+            type: 'sound',
+            payload,
+          })
+        )
+      );
+      if (meta && targets.length === 0) {
+        showToast(`${meta.emoji} ${meta.label}`);
+      }
+    },
+    [connectedVoice, profile, connectedVoiceParticipants, showToast]
+  );
+
+  // Leave voice & end active DM calls cleanly on tab close, refresh, or mobile pagehide
   useEffect(() => {
     const handleUnload = () => {
-      if (connectedVoice && uid) {
-        leaveVoiceChannel(uid, connectedVoice.serverId, connectedVoice.channelId);
+      const voice = connectedVoiceRef.current;
+      if (voice && uid) {
+        leaveVoiceChannel(uid, voice.serverId, voice.channelId);
+      }
+      const dm = activeDmCallRef.current;
+      if (dm) {
+        updateCallStatus(dm.id, 'ended').catch(() => {});
+      }
+      const out = outgoingCallRef.current;
+      if (out) {
+        updateCallStatus(out.id, 'ended').catch(() => {});
       }
     };
     window.addEventListener('beforeunload', handleUnload);
-    return () => window.removeEventListener('beforeunload', handleUnload);
-  }, [connectedVoice, uid]);
+    window.addEventListener('pagehide', handleUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleUnload);
+      window.removeEventListener('pagehide', handleUnload);
+    };
+  }, [uid]);
 
   // Handlers
   const mapAuthError = (err: unknown): string => {
@@ -1079,27 +1384,45 @@ function MajlisApp() {
       await leaveVoiceChannel(uid, connectedVoice.serverId, connectedVoice.channelId);
       setConnectedVoice(null);
     }
+    if (activeDmCall) {
+      await updateCallStatus(activeDmCall.id, 'ended').catch(() => {});
+    }
+    if (outgoingCall) {
+      await updateCallStatus(outgoingCall.id, 'ended').catch(() => {});
+    }
     await signOut(auth);
   };
 
   const handleJoinVoice = async (serverId: string, channelId: string) => {
     if (!profile) return;
-    if (connectedVoice) {
-      await screenShare.stopScreenShare();
-      screenShare.stopWatching();
-      await leaveVoiceChannel(profile.uid, connectedVoice.serverId, connectedVoice.channelId);
+    joiningVoiceRef.current = true;
+    try {
+      if (connectedVoice) {
+        await screenShare.stopScreenShare();
+        screenShare.stopWatching();
+        await leaveVoiceChannel(profile.uid, connectedVoice.serverId, connectedVoice.channelId);
+      }
+      connectedVoiceRef.current = { serverId, channelId };
+      setConnectedVoice({ serverId, channelId });
+      await joinVoiceChannel(profile, serverId, channelId, muted, deafened);
+      lastSpeakingWriteRef.current = { val: false, ts: Date.now() };
+    } catch (err) {
+      connectedVoiceRef.current = null;
+      setConnectedVoice(null);
+      throw err;
+    } finally {
+      joiningVoiceRef.current = false;
     }
-    await joinVoiceChannel(profile, serverId, channelId, muted, deafened);
-    setConnectedVoice({ serverId, channelId });
-    lastSpeakingWriteRef.current = { val: false, ts: Date.now() };
   };
 
   const handleLeaveVoice = async () => {
     if (!connectedVoice || !profile) return;
+    const prev = connectedVoice;
+    connectedVoiceRef.current = null;
+    setConnectedVoice(null);
     await screenShare.stopScreenShare();
     screenShare.stopWatching();
-    await leaveVoiceChannel(profile.uid, connectedVoice.serverId, connectedVoice.channelId);
-    setConnectedVoice(null);
+    await leaveVoiceChannel(profile.uid, prev.serverId, prev.channelId);
     stopMicAnalysis();
   };
 
@@ -1303,7 +1626,7 @@ function MajlisApp() {
       return;
     }
 
-    let nextCosmetics: EquippedCosmetics = { ...cosmetics };
+    let nextCosmetics: EquippedCosmetics = { ...cosmeticsRef.current };
     if (category === 'decoration') {
       nextCosmetics.decorationId = itemId;
       nextCosmetics.decorationVariant = variant || '';
@@ -1324,6 +1647,7 @@ function MajlisApp() {
         }
       }
     }
+    cosmeticsRef.current = nextCosmetics;
     setCosmetics(nextCosmetics);
     saveEquippedCosmetics(uid, nextCosmetics);
     showToast('تم لبس الزينة وتفعيلها بنجاح!');
@@ -1332,11 +1656,12 @@ function MajlisApp() {
   const handleUnequipCosmetic = (kind: 'decoration' | 'nameplate' | 'effect') => {
     if (!uid) return;
     const nextCosmetics: EquippedCosmetics = {
-      ...cosmetics,
+      ...cosmeticsRef.current,
       ...(kind === 'decoration' ? { decorationId: '', decorationVariant: '' } : {}),
       ...(kind === 'nameplate' ? { nameplateId: '' } : {}),
       ...(kind === 'effect' ? { effectId: '' } : {}),
     };
+    cosmeticsRef.current = nextCosmetics;
     setCosmetics(nextCosmetics);
     saveEquippedCosmetics(uid, nextCosmetics);
     showToast('تمت إزالة الزينة.');
@@ -1380,6 +1705,17 @@ function MajlisApp() {
         ? `مبروك! حصلت على +${quest.rewardCoins} كوينز ونيترو 1080p لمدة 10 دقائق + بطاقة هدية!`
         : `مبروك! حصلت على +${quest.rewardCoins} كوينز للمتجر!`
     );
+  };
+
+  const handleClaimDailyReward = async (coins: number, streakDay: number) => {
+    if (!uid || coins <= 0) return;
+    const next: UserRewardsDoc = {
+      ...rewardsRef.current,
+      coins: rewardsRef.current.coins + coins,
+    };
+    setRewards(next);
+    await saveUserRewards(next);
+    showToast(`مكافأة اليوم ${streakDay}: حصلت على +${coins} كوينز!`);
   };
 
   const applyGiftReward = async (kind: GiftKind) => {
@@ -1433,14 +1769,51 @@ function MajlisApp() {
 
   const handleGrantNitro = async (targetUid: string, active: boolean, durationMs: number) => {
     if (!isSiteOwner) return;
-    const expiresAtMs = active && durationMs > 0 ? Date.now() + durationMs : 0;
-    await grantUserNitro({
+    const grantedBy = auth.currentUser?.email || SITE_OWNER_EMAIL;
+    if (active) {
+      const expiresAtMs = durationMs > 0 ? Date.now() + durationMs : 0;
+      await grantUserNitro({
+        targetUid,
+        active: true,
+        expiresAtMs,
+        grantedBy,
+      });
+      showToast('تم تفعيل النيترو (1080p) لهذا الحساب.');
+    } else {
+      await revokeAllUserNitro({ targetUid, grantedBy });
+      showToast('تم سحب وإيقاف النيترو بالكامل لهذا الحساب.');
+    }
+  };
+
+  const handleDeleteNitroGrant = async (targetUid: string) => {
+    if (!isSiteOwner) return;
+    await revokeAllUserNitro({
       targetUid,
-      active,
-      expiresAtMs,
       grantedBy: auth.currentUser?.email || SITE_OWNER_EMAIL,
     });
-    showToast(active ? 'تم تفعيل النيترو (1080p) لهذا الحساب.' : 'تم إيقاف النيترو لهذا الحساب.');
+    await deleteNitroGrant(targetUid);
+    showToast('تم سحب النيترو وحذف السجل من القائمة.');
+  };
+
+  const handleGrantCoins = async (params: {
+    target: CoinTargetUser;
+    amount: number;
+    mode: 'add' | 'subtract' | 'set';
+  }): Promise<number> => {
+    if (!isSiteOwner) return 0;
+    const nextCoins = await grantUserCoins({
+      targetUid: params.target.uid,
+      amount: params.amount,
+      mode: params.mode,
+    });
+    if (params.mode === 'add') {
+      showToast(`تم منح +${params.amount} كوينز إلى ${params.target.displayName} (رصيده: ${nextCoins}).`);
+    } else if (params.mode === 'subtract') {
+      showToast(`تم خصم ${params.amount} كوينز من ${params.target.displayName} (رصيده: ${nextCoins}).`);
+    } else {
+      showToast(`تم تحديث رصيد ${params.target.displayName} إلى ${nextCoins} كوينز.`);
+    }
+    return nextCoins;
   };
 
   const handleJoinCallInvite = async (invite: {
@@ -1506,7 +1879,7 @@ function MajlisApp() {
   if (!authReady) {
     return (
       <div
-        dir="rtl"
+        dir={getLanguageDir(prefs.language)}
         className="flex h-dvh w-screen items-center justify-center bg-[#121214] text-[#94a3b8]"
       >
         <div className="text-center">
@@ -1567,6 +1940,10 @@ function MajlisApp() {
                 : Users;
 
   return (
+    <AdminProvider
+      siteAdminUid={siteAdminUid || (isSiteOwner ? uid || null : null)}
+      siteAdminLabel={siteAdminLabel}
+    >
     <div
       dir={getLanguageDir(prefs.language)}
       className="relative flex h-dvh w-screen flex-col overflow-hidden bg-[var(--bg-rail)] text-[var(--text-primary)]"
@@ -1579,6 +1956,7 @@ function MajlisApp() {
             key={item.uid}
             stream={item.stream}
             deafened={deafened}
+            volume={(peerVolumes[item.uid] ?? 100) / 100}
             playTrigger={audioPlayTrigger}
             onBlocked={voiceAudio.markAudioBlocked}
             onPlaying={voiceAudio.clearAudioBlocked}
@@ -1704,7 +2082,7 @@ function MajlisApp() {
               ? connectedVoice.channelId
               : null
           }
-          voiceParticipantsByChannel={voiceParticipantsByChannel}
+          voiceParticipantsByChannel={activeVoiceParticipantsByChannel}
           muted={muted}
           deafened={deafened}
           isSharingScreen={screenShare.isSharing}
@@ -1810,6 +2188,8 @@ function MajlisApp() {
             themeClass={equippedThemeClass}
             enterToSend={prefs.enterToSend}
             onClaimGift={handleClaimGift}
+            isSiteOwner={isSiteOwner}
+            onGiveCoinsToFriend={(target) => setModal({ type: 'giveCoins', target })}
             onOpenShop={() => {
               setActiveDmThreadId(null);
               setHomeSection('shop');
@@ -1821,7 +2201,7 @@ function MajlisApp() {
             section={homeSection}
             profile={profile}
             threads={dmThreads}
-            voiceParticipantsByChannel={voiceParticipantsByChannel}
+            voiceParticipantsByChannel={activeVoiceParticipantsByChannel}
             channels={channels}
             hasJoinedServers={joinedServers.length > 0}
             rewards={rewards}
@@ -1838,7 +2218,11 @@ function MajlisApp() {
             onUnequipCosmetic={handleUnequipCosmetic}
             cosmetics={cosmetics}
             onClaimQuest={handleClaimQuest}
+            onClaimDailyReward={handleClaimDailyReward}
             onGrantNitro={handleGrantNitro}
+            onDeleteNitroGrant={handleDeleteNitroGrant}
+            onOpenGiveCoins={() => setModal({ type: 'giveCoins', target: null })}
+            onOpenCoupons={(tab) => setCouponsModal({ tab: tab || 'redeem' })}
             onOpenShop={() => setHomeSection('shop')}
           />
         )
@@ -1886,9 +2270,8 @@ function MajlisApp() {
       ) : activeChannel && activeChannel.type === 'voice' && activeServerId ? (
         <VoiceStage
           channel={activeChannel}
-          participants={voiceParticipantsByChannel[activeChannel.id] || []}
+          participants={activeVoiceParticipantsByChannel[activeChannel.id] || []}
           currentUserId={profile.uid}
-          currentUserName={profile.displayName}
           isConnectedHere={
             connectedVoice?.serverId === activeServerId &&
             connectedVoice?.channelId === activeChannel.id
@@ -1911,14 +2294,6 @@ function MajlisApp() {
           shareAudioEnabled={screenShare.shareAudioEnabled}
           hasShareAudio={screenShare.hasShareAudio}
           theaterMode={theaterMode}
-          rcState={screenShare.rcState}
-          rcPeerName={screenShare.rcPeerName}
-          rcDataReady={screenShare.rcDataReady}
-          rcRemotePointer={screenShare.rcRemotePointer}
-          rcRipples={screenShare.rcRipples}
-          rcDrawSegments={screenShare.rcDrawSegments}
-          rcLastEvent={screenShare.rcLastEvent}
-          rcReceivedText={screenShare.rcReceivedText}
           onToggleTheaterMode={() => setTheaterMode((v) => !v)}
           onInviteFriend={() =>
             setModal({
@@ -1943,18 +2318,15 @@ function MajlisApp() {
           onWatchStream={screenShare.watchStream}
           onStopWatching={screenShare.stopWatching}
           onClearScreenError={screenShare.clearError}
-          onRequestControl={screenShare.requestControl}
-          onApproveControl={screenShare.approveControl}
-          onDenyControl={screenShare.denyControl}
-          onRevokeControl={screenShare.revokeControl}
-          onSendPointer={screenShare.sendPointer}
-          onSendClick={screenShare.sendClick}
-          onSendScroll={screenShare.sendScroll}
-          onSendKey={screenShare.sendKey}
-          onSendRemoteText={screenShare.sendRemoteText}
-          onSendDrawSegment={screenShare.sendDrawSegment}
-          onClearRemoteDraw={screenShare.clearRemoteDraw}
-          onClearReceivedText={screenShare.clearReceivedText}
+          cameraEnabled={voiceAudio.cameraEnabled}
+          localCameraStream={voiceAudio.localCameraStream}
+          remoteCameraStreams={voiceAudio.remoteCameraStreams}
+          cameraError={voiceAudio.cameraError}
+          onToggleCamera={voiceAudio.toggleCamera}
+          onClearCameraError={voiceAudio.clearCameraError}
+          peerVolumes={peerVolumes}
+          onSetPeerVolume={handleSetPeerVolume}
+          onTriggerSoundboard={handleTriggerSoundboard}
         />
       ) : activeChannel && activeServerId ? (
         <ChatArea
@@ -2119,6 +2491,7 @@ function MajlisApp() {
           inventoryGifts={inventoryGifts}
           threads={dmThreads}
           joinedServerCount={joinedServers.length}
+          onOpenCoupons={() => setCouponsModal({ tab: 'redeem' })}
           onClose={() => setModal(null)}
           onSaveProfile={async (updates) => {
             const next = await updateUserProfileAndStatus(
@@ -2228,12 +2601,58 @@ function MajlisApp() {
         />
       )}
 
+      {modal?.type === 'giveCoins' && isSiteOwner && (
+        <GiveCoinsModal
+          currentUser={profile}
+          threads={dmThreads}
+          initialTarget={modal.target}
+          onClose={() => setModal(null)}
+          onLookupByUsername={findUserByUsername}
+          onGrantCoins={handleGrantCoins}
+          onGrantNitro={handleGrantNitro}
+        />
+      )}
+
+      {couponsModal && (
+        <CouponsModal
+          profile={profile}
+          isSiteOwner={isSiteOwner}
+          initialTab={couponsModal.tab}
+          onClose={() => setCouponsModal(null)}
+          onRedeemed={(res: RedeemCouponResult) => {
+            if (res.nextRewards) {
+              setRewards(res.nextRewards);
+            }
+            if (res.addedGiftKind && res.addedGiftKind !== 'none') {
+              const meta = getGiftMeta(res.addedGiftKind);
+              const gift: InventoryGift = {
+                id: `coupon_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                kind: res.addedGiftKind,
+                title: meta.title,
+                description: meta.subtitle,
+                createdAt: Date.now(),
+              };
+              setInventoryGifts((prev) => {
+                const next = [gift, ...prev];
+                saveGiftInventory(profile.uid, next);
+                return next;
+              });
+            }
+            showToast(`تم تفعيل الكوبون «${res.coupon?.title || ''}» بنجاح!`);
+          }}
+        />
+      )}
+
       <CallOverlay
         currentUserId={profile.uid}
         incomingCall={incomingCall}
         outgoingCall={outgoingCall}
         activeDmCall={activeDmCall}
         dmRemoteStream={dmCall.remoteStream}
+        dmRemoteVideoStream={dmCall.remoteVideoStream}
+        dmLocalCameraStream={dmCall.localCameraStream}
+        dmCameraEnabled={dmCall.cameraEnabled}
+        dmCameraError={dmCall.cameraError}
         dmConnectionState={dmCall.connectionState}
         dmDurationSec={dmCall.durationSec}
         dmAudioBlocked={dmCall.audioBlocked}
@@ -2246,10 +2665,13 @@ function MajlisApp() {
         onEndActiveCall={handleEndActiveDmCall}
         onToggleMute={handleToggleMute}
         onToggleDeafen={handleToggleDeafen}
+        onToggleCamera={dmCall.toggleCamera}
+        onClearCameraError={dmCall.clearCameraError}
         onAudioBlocked={dmCall.markAudioBlocked}
         onUnlockAudio={dmCall.clearAudioBlocked}
       />
     </div>
+    </AdminProvider>
   );
 }
 

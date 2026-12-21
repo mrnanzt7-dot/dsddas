@@ -21,6 +21,8 @@ import {
   UserPublicProfile,
   VoiceParticipantDoc,
 } from '../types/chat';
+import { useSiteAdmin } from '../lib/adminContext';
+import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 import { PWAInstallButton } from './PWAInstallButton';
 import { UserControlBar } from './UserControlBar';
@@ -76,6 +78,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
+  const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
 
   const canManage = myRole === 'owner' || myRole === 'admin';
   const isOwner = myRole === 'owner';
@@ -321,13 +324,25 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                                         src={p.photoURL}
                                         name={p.displayName}
                                         size="xs"
+                                        isAdmin={Boolean(siteAdminUid && p.uid === siteAdminUid)}
                                         className={
                                           p.speaking && !p.muted
                                             ? 'rounded-full ring-2 ring-[#23a55a] ring-offset-1 ring-offset-[#121214]'
                                             : ''
                                         }
                                       />
-                                      <span className="truncate">{p.displayName}</span>
+                                      <span
+                                        className={`truncate ${
+                                          siteAdminUid && p.uid === siteAdminUid
+                                            ? 'font-semibold text-amber-200'
+                                            : ''
+                                        }`}
+                                      >
+                                        {p.displayName}
+                                      </span>
+                                      {siteAdminUid && p.uid === siteAdminUid && (
+                                        <AdminCrownBadge label={siteAdminLabel} compact />
+                                      )}
                                     </div>
                                     <div className="flex shrink-0 items-center gap-1">
                                       {p.screenSharing && (

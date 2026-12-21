@@ -1,11 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Check,
-  ClipboardCopy,
-  Eraser,
   HeadphoneOff,
   Headphones,
-  Keyboard,
   Lock,
   Maximize2,
   Mic,
@@ -13,18 +9,17 @@ import {
   Minimize2,
   MonitorOff,
   MonitorUp,
-  MousePointer2,
+  Music2,
   PanelRightClose,
   PanelRightOpen,
-  Pencil,
   PhoneOff,
   PictureInPicture2,
   Radio,
   RefreshCw,
-  SendHorizontal,
-  ShieldAlert,
   SlidersHorizontal,
   UserPlus,
+  Video,
+  VideoOff,
   Volume2,
   VolumeX,
   X,
@@ -32,22 +27,45 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
-  RemoteControlState,
-  RemoteDrawSegment,
-  RemotePointer,
-  RemoteRipple,
   ScreenFps,
   ScreenQualityConfig,
   ScreenResolution,
 } from '../hooks/useScreenShare';
+import { RemoteAudioStream } from '../hooks/useVoiceAudio';
+import { SOUNDBOARD_SOUNDS } from '../lib/soundboard';
 import { ChannelDoc, VoiceParticipantDoc } from '../types/chat';
 import { Avatar } from './Avatar';
+
+const CameraTileVideo: React.FC<{
+  stream: MediaStream;
+  mirrored?: boolean;
+  className?: string;
+}> = ({ stream, mirrored = false, className = '' }) => {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.srcObject = stream;
+    el.play().catch(() => {});
+    return () => {
+      el.srcObject = null;
+    };
+  }, [stream]);
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      className={`h-full w-full object-cover ${mirrored ? '-scale-x-100' : ''} ${className}`}
+    />
+  );
+};
 
 interface VoiceStageProps {
   channel: ChannelDoc;
   participants: VoiceParticipantDoc[];
   currentUserId: string;
-  currentUserName: string;
   isConnectedHere: boolean;
   muted: boolean;
   deafened: boolean;
@@ -67,15 +85,6 @@ interface VoiceStageProps {
   shareAudioEnabled: boolean;
   hasShareAudio: boolean;
   theaterMode: boolean;
-  // AnyDesk-style Remote Control
-  rcState: RemoteControlState;
-  rcPeerName: string;
-  rcDataReady: boolean;
-  rcRemotePointer: RemotePointer | null;
-  rcRipples: RemoteRipple[];
-  rcDrawSegments: RemoteDrawSegment[];
-  rcLastEvent: { id: number; label: string } | null;
-  rcReceivedText: string | null;
   onToggleTheaterMode: () => void;
   onInviteFriend?: () => void;
   hasNitro?: boolean;
@@ -91,29 +100,24 @@ interface VoiceStageProps {
   onWatchStream: (sharerUid: string) => void;
   onStopWatching: () => void;
   onClearScreenError: () => void;
-  onRequestControl: (myName: string) => void;
-  onApproveControl: () => void;
-  onDenyControl: () => void;
-  onRevokeControl: () => void;
-  onSendPointer: (x: number, y: number, active: boolean, myName: string) => void;
-  onSendClick: (x: number, y: number, button: 'left' | 'right' | 'dbl') => void;
-  onSendScroll: (x: number, y: number, dy: number) => void;
-  onSendKey: (key: string) => void;
-  onSendRemoteText: (text: string) => void;
-  onSendDrawSegment: (x1: number, y1: number, x2: number, y2: number, color: string) => void;
-  onClearRemoteDraw: () => void;
-  onClearReceivedText: () => void;
+  cameraEnabled?: boolean;
+  localCameraStream?: MediaStream | null;
+  remoteCameraStreams?: RemoteAudioStream[];
+  cameraError?: string | null;
+  onToggleCamera?: () => void;
+  onClearCameraError?: () => void;
+  peerVolumes?: Record<string, number>;
+  onSetPeerVolume?: (peerUid: string, volume: number) => void;
+  onTriggerSoundboard?: (soundId: string) => void;
 }
 
 const RESOLUTIONS: ScreenResolution[] = ['480p', '720p', '1080p'];
 const FPS_OPTIONS: ScreenFps[] = [15, 30, 60];
-const QUICK_KEYS = ['Enter', 'Escape', 'Tab', 'Backspace', 'Space'];
 
 export const VoiceStage: React.FC<VoiceStageProps> = ({
   channel,
   participants,
   currentUserId,
-  currentUserName,
   isConnectedHere,
   muted,
   deafened,
@@ -133,14 +137,6 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   shareAudioEnabled,
   hasShareAudio,
   theaterMode,
-  rcState,
-  rcPeerName,
-  rcDataReady,
-  rcRemotePointer,
-  rcRipples,
-  rcDrawSegments,
-  rcLastEvent,
-  rcReceivedText,
   onToggleTheaterMode,
   onInviteFriend,
   hasNitro = false,
@@ -156,35 +152,30 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   onWatchStream,
   onStopWatching,
   onClearScreenError,
-  onRequestControl,
-  onApproveControl,
-  onDenyControl,
-  onRevokeControl,
-  onSendPointer,
-  onSendClick,
-  onSendScroll,
-  onSendKey,
-  onSendRemoteText,
-  onSendDrawSegment,
-  onClearRemoteDraw,
-  onClearReceivedText,
+  cameraEnabled = false,
+  localCameraStream = null,
+  remoteCameraStreams = [],
+  cameraError = null,
+  onToggleCamera,
+  onClearCameraError,
+  peerVolumes = {},
+  onSetPeerVolume,
+  onTriggerSoundboard,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
-  const drawingRef = useRef<{ x: number; y: number } | null>(null);
 
   const [streamMuted, setStreamMuted] = useState(false);
   const [streamVolume, setStreamVolume] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
   const [showQualityMenu, setShowQualityMenu] = useState(false);
+  const [showSoundboard, setShowSoundboard] = useState(false);
+  const [volumePopoverUid, setVolumePopoverUid] = useState<string | null>(null);
+  const [soundCooldown, setSoundCooldown] = useState(false);
   const [videoMeta, setVideoMeta] = useState<{ width: number; height: number; fps?: number } | null>(
     null
   );
-  const [rcTool, setRcTool] = useState<'pointer' | 'draw'>('pointer');
-  const [remoteTextDraft, setRemoteTextDraft] = useState('');
-  const [copiedText, setCopiedText] = useState(false);
-  const [captureKeys, setCaptureKeys] = useState(false);
 
   const showingLocal = isSharing && Boolean(localStream);
   const showingRemote = !showingLocal && Boolean(watchingUid);
@@ -193,9 +184,6 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
     ? participants.find((p) => p.uid === watchingUid) || null
     : null;
   const firstOtherSharer = participants.find((p) => p.uid !== currentUserId && p.screenSharing);
-
-  const isControllerActive = showingRemote && rcState === 'active';
-  const isHostControlled = showingLocal && rcState === 'active';
 
   const pipSupported =
     typeof document !== 'undefined' && 'pictureInPictureEnabled' in document;
@@ -260,80 +248,7 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Optional keyboard forwarding while controller has keyboard capture toggled on
-  useEffect(() => {
-    if (!isControllerActive || !captureKeys) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      e.preventDefault();
-      onSendKey(e.key);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isControllerActive, captureKeys, onSendKey]);
 
-  const getNormCoords = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-    const y = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-    return { x, y };
-  };
-
-  const handleStageMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isControllerActive) return;
-    const { x, y } = getNormCoords(e);
-    onSendPointer(x, y, true, currentUserName);
-
-    if (rcTool === 'draw' && drawingRef.current) {
-      onSendDrawSegment(drawingRef.current.x, drawingRef.current.y, x, y, '#f23f43');
-      drawingRef.current = { x, y };
-    }
-  };
-
-  const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isControllerActive || rcTool !== 'draw' || e.button !== 0) return;
-    drawingRef.current = getNormCoords(e);
-  };
-
-  const handleStageMouseUp = () => {
-    drawingRef.current = null;
-  };
-
-  const handleStageMouseLeave = () => {
-    drawingRef.current = null;
-    if (isControllerActive) {
-      onSendPointer(0, 0, false, currentUserName);
-    }
-  };
-
-  const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isControllerActive || rcTool !== 'pointer') return;
-    const { x, y } = getNormCoords(e);
-    onSendClick(x, y, 'left');
-  };
-
-  const handleStageDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (isControllerActive && rcTool === 'pointer') {
-      const { x, y } = getNormCoords(e);
-      onSendClick(x, y, 'dbl');
-      return;
-    }
-    toggleFullscreen();
-  };
-
-  const handleStageContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isControllerActive) return;
-    e.preventDefault();
-    const { x, y } = getNormCoords(e);
-    onSendClick(x, y, 'right');
-  };
-
-  const handleStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!isControllerActive) return;
-    const { x, y } = getNormCoords(e);
-    onSendScroll(x, y, Math.sign(e.deltaY));
-  };
 
   const toggleFullscreen = () => {
     const target = stageContainerRef.current;
@@ -365,17 +280,6 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
       onStopScreenShare();
     } else {
       onStartScreenShare();
-    }
-  };
-
-  const handleCopyReceived = async () => {
-    if (!rcReceivedText) return;
-    try {
-      await navigator.clipboard.writeText(rcReceivedText);
-      setCopiedText(true);
-      setTimeout(() => setCopiedText(false), 1800);
-    } catch {
-      // Ignore clipboard failure
     }
   };
 
@@ -437,68 +341,11 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
       <div className="custom-scroll flex flex-1 flex-col items-center justify-center overflow-y-auto bg-[#111114] p-4">
         {isStageActive ? (
           <div className="flex h-full w-full max-w-6xl flex-col items-center justify-center gap-3">
-            {/* Incoming Remote Control Approval Banner (Broadcaster side) */}
-            {showingLocal && rcState === 'pending-incoming' && (
-              <div className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#202024] px-4 py-2.5 ring-1 ring-amber-400/50">
-                <div className="flex min-w-0 items-center gap-2.5 text-xs text-[#f1f5f9]">
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
-                  <span className="truncate font-semibold">
-                    «{rcPeerName}» يطلب التحكم عن بُعد والتأشير على شاشتك
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    onClick={onApproveControl}
-                    className="rounded-lg bg-[#23a55a] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0ea271] whitespace-nowrap"
-                  >
-                    سماح
-                  </button>
-                  <button
-                    onClick={onDenyControl}
-                    className="rounded-md bg-[#da373c] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#b52a2e] whitespace-nowrap"
-                  >
-                    رفض
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Received Text / Clipboard Banner (Broadcaster side) */}
-            {showingLocal && rcReceivedText && (
-              <div className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#202024] px-4 py-2.5 ring-1 ring-[#5865f2]/40">
-                <div className="min-w-0 flex-1">
-                  <div className="text-[10px] font-semibold text-[#a5b4fc]">
-                    نص مُرسَل من المتحكّم عن بُعد
-                  </div>
-                  <div className="truncate text-xs text-[#f1f5f9]">{rcReceivedText}</div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    onClick={handleCopyReceived}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#5865f2] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#4752c4]"
-                  >
-                    {copiedText ? <Check className="h-3 w-3" /> : <ClipboardCopy className="h-3 w-3" />}
-                    <span>{copiedText ? 'تم النسخ' : 'نسخ'}</span>
-                  </button>
-                  <button
-                    onClick={onClearReceivedText}
-                    aria-label="إغلاق النص"
-                    className="rounded-lg p-1 text-[#94a3b8] hover:text-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Screen Share Player Container */}
             <div
               ref={stageContainerRef}
-              className={`group relative flex w-full flex-1 min-h-[260px] max-h-[calc(100vh-250px)] items-center justify-center overflow-hidden rounded-2xl bg-[#05070a] ring-1 ${
-                isControllerActive || isHostControlled
-                  ? 'ring-[#23a55a]/70'
-                  : 'ring-white/[0.08]'
-              }`}
+              onDoubleClick={toggleFullscreen}
+              className="group relative flex w-full flex-1 min-h-[260px] max-h-[calc(100vh-250px)] items-center justify-center overflow-hidden rounded-2xl bg-[#05070a] ring-1 ring-white/[0.08]"
             >
               {activeStream ? (
                 <video
@@ -529,79 +376,7 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                 </div>
               )}
 
-              {/* Interactive Remote Control Capture Layer */}
-              {activeStream && (
-                <div
-                  onMouseMove={handleStageMouseMove}
-                  onMouseDown={handleStageMouseDown}
-                  onMouseUp={handleStageMouseUp}
-                  onMouseLeave={handleStageMouseLeave}
-                  onClick={handleStageClick}
-                  onDoubleClick={handleStageDoubleClick}
-                  onContextMenu={handleStageContextMenu}
-                  onWheel={handleStageWheel}
-                  className={`absolute inset-0 z-10 ${
-                    isControllerActive
-                      ? rcTool === 'draw'
-                        ? 'cursor-crosshair'
-                        : 'cursor-none'
-                      : 'pointer-events-none'
-                  }`}
-                >
-                  {/* Laser Annotation SVG Overlay */}
-                  {rcDrawSegments.length > 0 && (
-                    <svg
-                      viewBox="0 0 100 100"
-                      preserveAspectRatio="none"
-                      className="pointer-events-none absolute inset-0 h-full w-full"
-                    >
-                      {rcDrawSegments.map((seg) => (
-                        <line
-                          key={seg.id}
-                          x1={seg.x1 * 100}
-                          y1={seg.y1 * 100}
-                          x2={seg.x2 * 100}
-                          y2={seg.y2 * 100}
-                          stroke={seg.color}
-                          strokeWidth="0.6"
-                          strokeLinecap="round"
-                        />
-                      ))}
-                    </svg>
-                  )}
 
-                  {/* Click Ripples */}
-                  {rcRipples.map((r) => (
-                    <span
-                      key={r.id}
-                      style={{ left: `${r.x * 100}%`, top: `${r.y * 100}%` }}
-                      className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 animate-ping ${
-                        r.button === 'right'
-                          ? 'h-9 w-9 border-amber-400'
-                          : r.button === 'dbl'
-                            ? 'h-12 w-12 border-[#5865f2]'
-                            : 'h-9 w-9 border-[#23a55a]'
-                      }`}
-                    />
-                  ))}
-
-                  {/* Remote Controller Live Cursor (Broadcaster view) */}
-                  {isHostControlled && rcRemotePointer?.active && (
-                    <div
-                      style={{
-                        left: `${rcRemotePointer.x * 100}%`,
-                        top: `${rcRemotePointer.y * 100}%`,
-                      }}
-                      className="pointer-events-none absolute z-20 flex items-start gap-1"
-                    >
-                      <MousePointer2 className="h-5 w-5 -translate-x-0.5 -translate-y-0.5 fill-[#23a55a] text-white drop-shadow-md" />
-                      <span className="mt-3 rounded-md bg-[#23a55a] px-1.5 py-0.5 text-[10px] font-bold text-white shadow whitespace-nowrap">
-                        {rcRemotePointer.name || rcPeerName || 'متحكّم'}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
 
               {/* Top Overlay: Live tag & Sharer name & RC Status */}
               <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex items-center justify-between gap-2">
@@ -619,28 +394,9 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                       {videoMeta.height}p{videoMeta.fps ? ` · ${videoMeta.fps}fps` : ''}
                     </span>
                   )}
-                  {(isHostControlled || isControllerActive) && (
-                    <span className="inline-flex items-center gap-1 rounded bg-[#23a55a] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                      <MousePointer2 className="h-2.5 w-2.5" />
-                      <span>{isHostControlled ? `${rcPeerName} يتحكم` : 'التحكم مفعّل'}</span>
-                    </span>
-                  )}
                 </div>
 
                 <div className="pointer-events-auto flex items-center gap-1.5">
-                  {rcLastEvent && (
-                    <span className="hidden rounded-md bg-black/80 px-2 py-1 text-[10px] font-medium text-[#dbdee1] sm:inline">
-                      {rcLastEvent.label}
-                    </span>
-                  )}
-                  {(isHostControlled || isControllerActive) && (
-                    <button
-                      onClick={onRevokeControl}
-                      className="flex h-7 items-center gap-1 rounded-md bg-[#f0b232]/90 px-2.5 text-[11px] font-bold text-[#1e1f22] hover:bg-[#f0b232]"
-                    >
-                      <span>إيقاف التحكم</span>
-                    </button>
-                  )}
                   <button
                     onClick={showingLocal ? onStopScreenShare : onStopWatching}
                     title={showingLocal ? 'إيقاف البث' : 'إغلاق المشاهدة'}
@@ -690,63 +446,6 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                           {Math.round((streamMuted ? 0 : streamVolume) * 100)}%
                         </span>
                       </div>
-
-                      {/* AnyDesk Remote Control Button */}
-                      {rcState === 'idle' && (
-                        <button
-                          onClick={() => onRequestControl(currentUserName)}
-                          disabled={!rcDataReady}
-                          title={rcDataReady ? 'طلب التحكم عن بُعد (AnyDesk)' : 'بانتظار جاهزية الاتصال'}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#5865f2] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#4752c4] disabled:opacity-50 whitespace-nowrap"
-                        >
-                          <MousePointer2 className="h-3.5 w-3.5" />
-                          <span>طلب التحكم</span>
-                        </button>
-                      )}
-                      {rcState === 'pending-outgoing' && (
-                        <button
-                          onClick={onRevokeControl}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-400/90 px-2.5 text-xs font-bold text-[#121214] whitespace-nowrap"
-                        >
-                          <span>بانتظار الموافقة... (إلغاء)</span>
-                        </button>
-                      )}
-                      {rcState === 'active' && (
-                        <div className="flex items-center gap-1 rounded-lg bg-[#1f1f23]/80 p-0.5 backdrop-blur-xs">
-                          <button
-                            onClick={() => setRcTool('pointer')}
-                            title="مؤشر ونقر"
-                            className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
-                              rcTool === 'pointer'
-                                ? 'bg-[#23a55a] text-white'
-                                : 'text-[#94a3b8] hover:text-white'
-                            }`}
-                          >
-                            <MousePointer2 className="h-3 w-3" />
-                            <span>مؤشر</span>
-                          </button>
-                          <button
-                            onClick={() => setRcTool('draw')}
-                            title="قلم تأشير على الشاشة"
-                            className={`inline-flex h-7 items-center gap-1 rounded px-2 text-[11px] font-semibold transition-colors ${
-                              rcTool === 'draw'
-                                ? 'bg-[#da373c] text-white'
-                                : 'text-[#b5bac1] hover:text-white'
-                            }`}
-                          >
-                            <Pencil className="h-3 w-3" />
-                            <span>تأشير</span>
-                          </button>
-                          <button
-                            onClick={onClearRemoteDraw}
-                            title="مسح التأشير"
-                            aria-label="مسح التأشير"
-                            className="flex h-7 w-7 items-center justify-center rounded text-[#b5bac1] hover:bg-white/15 hover:text-white"
-                          >
-                            <Eraser className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
                     </>
                   ) : (
                     <div className="flex items-center gap-1">
@@ -777,17 +476,6 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                           <span className="hidden sm:inline">
                             {shareAudioEnabled ? 'صوت الشاشة' : 'صوت مكتوم'}
                           </span>
-                        </button>
-                      )}
-
-                      {rcDrawSegments.length > 0 && (
-                        <button
-                          onClick={onClearRemoteDraw}
-                          title="مسح التأشير"
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-black/65 px-2.5 text-xs font-medium text-white backdrop-blur-xs hover:bg-white/20"
-                        >
-                          <Eraser className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">مسح التأشير</span>
                         </button>
                       )}
                     </div>
@@ -911,72 +599,18 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
               </div>
             </div>
 
-            {/* Active Remote Control Toolbar (Clipboard / Keys / Sandbox note) */}
-            {isControllerActive && (
-              <div className="flex w-full flex-col gap-2 rounded-2xl bg-[#121214] p-3.5 ring-1 ring-white/[0.06]">
-                <div className="flex flex-wrap items-center gap-2">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (!remoteTextDraft.trim()) return;
-                      onSendRemoteText(remoteTextDraft);
-                      setRemoteTextDraft('');
-                    }}
-                    className="flex min-w-[200px] flex-1 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#121214] px-3 py-1.5"
-                  >
-                    <input
-                      type="text"
-                      value={remoteTextDraft}
-                      onChange={(e) => setRemoteTextDraft(e.target.value)}
-                      placeholder="أرسل نصاً أو رابطاً إلى حافظة الطرف الآخر..."
-                      className="flex-1 bg-transparent text-xs text-[#f1f5f9] placeholder-[#64748b] outline-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!remoteTextDraft.trim()}
-                      className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#5865f2] text-white hover:bg-[#4752c4] disabled:opacity-40"
-                      aria-label="إرسال النص"
-                    >
-                      <SendHorizontal className="h-3.5 w-3.5 rotate-180" />
-                    </button>
-                  </form>
-
-                  <button
-                    onClick={() => setCaptureKeys((v) => !v)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                      captureKeys
-                        ? 'bg-[#23a55a] text-white'
-                        : 'bg-[#202024] text-[#94a3b8] hover:text-white'
-                    }`}
-                  >
-                    <Keyboard className="h-3.5 w-3.5" />
-                    <span>{captureKeys ? 'التقاط لوحة المفاتيح مفعّل' : 'إرسال ضغطات المفاتيح'}</span>
-                  </button>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    {QUICK_KEYS.map((k) => (
-                      <button
-                        key={k}
-                        onClick={() => onSendKey(k)}
-                        className="rounded-lg bg-[#202024] px-2 py-1 font-mono text-[10px] font-semibold text-[#cbd5e1] hover:bg-[#2a2a2f]"
-                      >
-                        {k}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <p className="text-[11px] leading-5 text-[#64748b]">
-                  ملاحظة: بسبب قيود أمان المتصفح، يعمل التحكم عن بُعد هنا كمؤشر مباشر وتأشير ونقرات ومفاتيح وإرسال نصوص داخل الجلسة. للتحكم الفعلي بماوس ولوحة مفاتيح نظام التشغيل في برامج سطح المكتب الأخرى مثل AnyDesk تماماً، يتطلب الأمر برنامجاً مكتبياً مُثبتاً على الجهاز.
-                </p>
-              </div>
-            )}
-
             {/* Compact Participants Strip */}
             <div className="flex w-full flex-wrap items-center justify-center gap-2">
               {participants.map((p) => {
                 const isSpeaking = p.speaking && !p.muted && !p.deafened;
                 const canWatchThis =
                   isConnectedHere && p.uid !== currentUserId && Boolean(p.screenSharing);
+                const camStream =
+                  p.uid === currentUserId
+                    ? cameraEnabled
+                      ? localCameraStream
+                      : null
+                    : remoteCameraStreams.find((c) => c.uid === p.uid)?.stream || null;
                 return (
                   <div
                     key={p.uid}
@@ -984,14 +618,20 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                       isSpeaking ? 'ring-[#23a55a]' : 'ring-white/[0.06]'
                     }`}
                   >
-                    <Avatar
-                      src={p.photoURL}
-                      name={p.displayName}
-                      size="sm"
-                      className={
-                        isSpeaking ? 'ring-2 ring-[#23a55a] ring-offset-2 ring-offset-[#121214]' : ''
-                      }
-                    />
+                    {camStream ? (
+                      <div className="h-9 w-14 shrink-0 overflow-hidden rounded-lg bg-black ring-1 ring-white/10">
+                        <CameraTileVideo stream={camStream} mirrored={p.uid === currentUserId} />
+                      </div>
+                    ) : (
+                      <Avatar
+                        src={p.photoURL}
+                        name={p.displayName}
+                        size="sm"
+                        className={
+                          isSpeaking ? 'ring-2 ring-[#23a55a] ring-offset-2 ring-offset-[#121214]' : ''
+                        }
+                      />
+                    )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-xs font-semibold text-[#f1f5f9]">
@@ -1028,6 +668,58 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                       >
                         مشاهدة
                       </button>
+                    )}
+                    {isConnectedHere && p.uid !== currentUserId && onSetPeerVolume && (
+                      <div className="relative">
+                        {(() => {
+                          const pVol = peerVolumes[p.uid] ?? 100;
+                          return (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVolumePopoverUid((cur) => (cur === p.uid ? null : p.uid))
+                                }
+                                title={`صوت ${p.displayName}: ${pVol}%`}
+                                aria-label={`تحكم بصوت ${p.displayName}`}
+                                className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                                  pVol === 0
+                                    ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                                    : 'bg-white/[0.06] text-[#cbd5e1] hover:bg-white/[0.14]'
+                                }`}
+                              >
+                                {pVol === 0 ? (
+                                  <VolumeX className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Volume2 className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              {volumePopoverUid === p.uid && (
+                                <div className="absolute bottom-9 left-0 z-30 w-44 rounded-xl border border-white/[0.1] bg-[#1a1a1e] p-2.5 shadow-2xl">
+                                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                                    <span className="truncate font-semibold text-[#f1f5f9]">
+                                      صوت {p.displayName}
+                                    </span>
+                                    <span className="font-mono text-[#94a3b8] tabular-nums">
+                                      {pVol}%
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    step={5}
+                                    value={pVol}
+                                    onChange={(e) => onSetPeerVolume(p.uid, Number(e.target.value))}
+                                    aria-label={`مستوى صوت ${p.displayName}`}
+                                    className="stream-slider w-full cursor-pointer"
+                                  />
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
                     )}
                   </div>
                 );
@@ -1077,10 +769,18 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
               {participants.map((p) => {
                 const isSpeaking = p.speaking && !p.muted && !p.deafened;
                 const isLive = Boolean(p.screenSharing);
+                const camStream =
+                  p.uid === currentUserId
+                    ? cameraEnabled
+                      ? localCameraStream
+                      : null
+                    : remoteCameraStreams.find((c) => c.uid === p.uid)?.stream || null;
                 return (
                   <div
                     key={p.uid}
-                    className={`relative flex aspect-video flex-col items-center justify-center rounded-2xl bg-[#121214] p-5 transition-all ${
+                    className={`relative flex aspect-video flex-col items-center justify-center overflow-hidden rounded-2xl bg-[#121214] ${
+                      camStream ? 'p-0' : 'p-5'
+                    } transition-all ${
                       isSpeaking
                         ? 'ring-2 ring-[#23a55a]'
                         : isLive
@@ -1089,21 +789,28 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                     }`}
                   >
                     {isLive && (
-                      <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded bg-red-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                      <span className="absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1 rounded bg-red-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
                         مباشر
                       </span>
                     )}
-                    <Avatar
-                      src={p.photoURL}
-                      name={p.displayName}
-                      size="xl"
-                      className={
-                        isSpeaking
-                          ? 'ring-3 ring-[#23a55a] ring-offset-4 ring-offset-[#121214]'
-                          : ''
-                      }
-                    />
-                    <div className="absolute right-3 bottom-2.5 left-3 flex items-center justify-between gap-2">
+                    {camStream ? (
+                      <>
+                        <CameraTileVideo stream={camStream} mirrored={p.uid === currentUserId} />
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 to-transparent" />
+                      </>
+                    ) : (
+                      <Avatar
+                        src={p.photoURL}
+                        name={p.displayName}
+                        size="xl"
+                        className={
+                          isSpeaking
+                            ? 'ring-3 ring-[#23a55a] ring-offset-4 ring-offset-[#121214]'
+                            : ''
+                        }
+                      />
+                    )}
+                    <div className="absolute right-3 bottom-2.5 left-3 z-10 flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5 rounded-lg bg-black/55 px-2 py-0.5">
                         <span className="truncate text-xs font-semibold text-white">
                           {p.displayName}
@@ -1112,31 +819,81 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                           <MicOff className="h-3 w-3 shrink-0 text-red-400" />
                         )}
                       </div>
-                      {isConnectedHere && p.uid !== currentUserId && voicePeerStates[p.uid] && (
-                        <span
-                          className={`shrink-0 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold ${
-                            voicePeerStates[p.uid] === 'connected'
-                              ? 'text-[#23a55a]'
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isConnectedHere && p.uid !== currentUserId && voicePeerStates[p.uid] && (
+                          <span
+                            className={`shrink-0 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold ${
+                              voicePeerStates[p.uid] === 'connected'
+                                ? 'text-[#23a55a]'
+                                : voicePeerStates[p.uid] === 'failed'
+                                  ? 'text-red-400'
+                                  : 'text-amber-300'
+                            }`}
+                          >
+                            {voicePeerStates[p.uid] === 'connected'
+                              ? 'صوت متصل'
                               : voicePeerStates[p.uid] === 'failed'
-                                ? 'text-red-400'
-                                : 'text-amber-300'
-                          }`}
-                        >
-                          {voicePeerStates[p.uid] === 'connected'
-                            ? 'صوت متصل'
-                            : voicePeerStates[p.uid] === 'failed'
-                              ? 'تعذّر الربط'
-                              : 'جاري الربط...'}
-                        </span>
-                      )}
-                      {isLive && isConnectedHere && p.uid !== currentUserId && (
-                        <button
-                          onClick={() => onWatchStream(p.uid)}
-                          className="shrink-0 rounded-lg bg-[#5865f2] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#4752c4] whitespace-nowrap"
-                        >
-                          مشاهدة البث
-                        </button>
-                      )}
+                                ? 'تعذّر الربط'
+                                : 'جاري الربط...'}
+                          </span>
+                        )}
+                        {isConnectedHere && p.uid !== currentUserId && onSetPeerVolume && (() => {
+                          const pVol = peerVolumes[p.uid] ?? 100;
+                          return (
+                            <div className="relative">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setVolumePopoverUid((cur) => (cur === p.uid ? null : p.uid))
+                                }
+                                title={`صوت ${p.displayName}: ${pVol}%`}
+                                aria-label={`تحكم بصوت ${p.displayName}`}
+                                className={`flex h-7 w-7 items-center justify-center rounded-lg backdrop-blur-xs transition-colors ${
+                                  pVol === 0
+                                    ? 'bg-red-500/80 text-white'
+                                    : 'bg-black/60 text-white hover:bg-black/80'
+                                }`}
+                              >
+                                {pVol === 0 ? (
+                                  <VolumeX className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Volume2 className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              {volumePopoverUid === p.uid && (
+                                <div className="absolute bottom-9 left-0 z-30 w-44 rounded-xl border border-white/[0.1] bg-[#1a1a1e] p-2.5 shadow-2xl">
+                                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                                    <span className="truncate font-semibold text-[#f1f5f9]">
+                                      صوت {p.displayName}
+                                    </span>
+                                    <span className="font-mono text-[#94a3b8] tabular-nums">
+                                      {pVol}%
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min={0}
+                                    max={100}
+                                    step={5}
+                                    value={pVol}
+                                    onChange={(e) => onSetPeerVolume(p.uid, Number(e.target.value))}
+                                    aria-label={`مستوى صوت ${p.displayName}`}
+                                    className="stream-slider w-full cursor-pointer"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                        {isLive && isConnectedHere && p.uid !== currentUserId && (
+                          <button
+                            onClick={() => onWatchStream(p.uid)}
+                            className="shrink-0 rounded-lg bg-[#5865f2] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#4752c4] whitespace-nowrap"
+                          >
+                            مشاهدة البث
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1155,6 +912,21 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
             >
               <X className="h-3.5 w-3.5" />
             </button>
+          </div>
+        )}
+
+        {cameraError && (
+          <div className="mt-3 flex max-w-md items-center justify-between gap-3 rounded-lg bg-[#da373c]/15 px-4 py-2 text-xs text-red-200 ring-1 ring-[#da373c]/30">
+            <span>{cameraError}</span>
+            {onClearCameraError && (
+              <button
+                onClick={onClearCameraError}
+                aria-label="إغلاق التنبيه"
+                className="shrink-0 text-red-200/80 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
 
@@ -1276,6 +1048,25 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                 )}
               </button>
 
+              {onToggleCamera && (
+                <button
+                  onClick={onToggleCamera}
+                  title={cameraEnabled ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}
+                  aria-label={cameraEnabled ? 'إيقاف الكاميرا' : 'تشغيل الكاميرا'}
+                  className={`flex h-12 w-12 items-center justify-center rounded-full transition-colors ${
+                    cameraEnabled
+                      ? 'bg-[#23a55a] text-white hover:bg-[#0ea271]'
+                      : 'bg-[#202024] text-[#f1f5f9] ring-1 ring-white/[0.08] hover:bg-[#2a2a2f]'
+                  }`}
+                >
+                  {cameraEnabled ? (
+                    <Video className="h-5 w-5" />
+                  ) : (
+                    <VideoOff className="h-5 w-5" />
+                  )}
+                </button>
+              )}
+
               <button
                 onClick={handleToggleScreen}
                 title={isSharing ? 'إيقاف مشاركة الشاشة' : 'مشاركة الشاشة'}
@@ -1292,6 +1083,61 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
                   <MonitorUp className="h-5 w-5" />
                 )}
               </button>
+
+              {onTriggerSoundboard && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowSoundboard((v) => !v)}
+                    title="ساوند بورد الغرفة الصوتية"
+                    aria-label="ساوند بورد الغرفة الصوتية"
+                    className={`flex h-12 w-12 items-center justify-center rounded-full transition-colors ${
+                      showSoundboard
+                        ? 'bg-[#5865f2] text-white hover:bg-[#4752c4]'
+                        : 'bg-[#202024] text-[#f1f5f9] ring-1 ring-white/[0.08] hover:bg-[#2a2a2f]'
+                    }`}
+                  >
+                    <Music2 className="h-5 w-5" />
+                  </button>
+
+                  {showSoundboard && (
+                    <div className="absolute bottom-14 left-1/2 z-40 w-72 -translate-x-1/2 rounded-2xl border border-white/[0.1] bg-[#1a1a1e] p-3 shadow-2xl sm:left-0 sm:translate-x-0">
+                      <div className="mb-2.5 flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#f1f5f9]">
+                          <Music2 className="h-3.5 w-3.5 text-[#a5b4fc]" />
+                          <span>ساوند بورد الغرفة</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowSoundboard(false)}
+                          aria-label="إغلاق الساوند بورد"
+                          className="rounded-lg p-1 text-[#949ba4] hover:bg-white/[0.08] hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {SOUNDBOARD_SOUNDS.map((snd) => (
+                          <button
+                            key={snd.id}
+                            type="button"
+                            disabled={soundCooldown}
+                            onClick={() => {
+                              setSoundCooldown(true);
+                              onTriggerSoundboard(snd.id);
+                              window.setTimeout(() => setSoundCooldown(false), 700);
+                            }}
+                            className={`flex items-center gap-2 rounded-xl bg-gradient-to-l px-2.5 py-2 text-right text-xs font-semibold ring-1 transition-all hover:brightness-125 active:scale-[0.97] disabled:opacity-50 ${snd.color}`}
+                          >
+                            <span className="text-base leading-none">{snd.emoji}</span>
+                            <span className="truncate">{snd.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <button
                 onClick={onLeave}

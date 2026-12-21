@@ -23,7 +23,9 @@ import {
   REACTION_KEYS,
   ReactionKey,
 } from '../types/chat';
+import { useSiteAdmin } from '../lib/adminContext';
 import { containsExternalEmoji, stripExternalEmojis } from '../lib/shopCatalog';
+import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 import { MessageContent } from './MessageContent';
 import { ShopEmojiPicker } from './ShopEmojiPicker';
@@ -75,6 +77,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
 
   const canModerate = myRole === 'owner' || myRole === 'admin';
 
@@ -434,15 +437,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         {formatShortTime(msg.createdAt)}
                       </span>
                     ) : (
-                      <Avatar src={msg.authorAvatar} name={msg.authorName} size="md" className="mt-0.5" />
+                      <Avatar
+                        src={msg.authorAvatar}
+                        name={msg.authorName}
+                        size="md"
+                        className="mt-0.5"
+                        isAdmin={Boolean(siteAdminUid && msg.authorId === siteAdminUid)}
+                      />
                     )}
 
                     <div className="min-w-0 flex-1">
                       {!isGrouped && (
-                        <div className="mb-0.5 flex flex-wrap items-baseline gap-x-2">
-                          <span className="text-[14px] font-semibold text-white">
+                        <div className="mb-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span
+                            className={`text-[14px] font-semibold ${
+                              siteAdminUid && msg.authorId === siteAdminUid
+                                ? 'text-amber-200'
+                                : 'text-white'
+                            }`}
+                          >
                             {msg.authorName}
                           </span>
+                          {siteAdminUid && msg.authorId === siteAdminUid && (
+                            <AdminCrownBadge label={siteAdminLabel} compact />
+                          )}
                           <span className="font-mono text-[11px] tabular-nums text-[#6c7589]">
                             {formatMessageTime(msg.createdAt)}
                           </span>

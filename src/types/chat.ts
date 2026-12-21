@@ -1,4 +1,8 @@
 import { Timestamp } from 'firebase/firestore';
+import serverIconDesign from '../assets/images/server_icon_design_1797679977367.jpg';
+import serverIconGaming from '../assets/images/server_icon_gaming_1797679976007.jpg';
+import serverIconMajlis from '../assets/images/server_icon_majlis_1797679977009.jpg';
+import welcomeHeroBanner from '../assets/images/welcome_hero_banner_1797679977726.jpg';
 
 export type UserStatus = 'online' | 'idle' | 'dnd' | 'offline';
 export type MemberRole = 'owner' | 'admin' | 'member';
@@ -33,21 +37,21 @@ export const SERVER_ICON_PRESETS = [
   {
     id: 'majlis',
     label: 'مجلس',
-    url: '/src/assets/images/server_icon_majlis_1797679977009.jpg',
+    url: serverIconMajlis,
   },
   {
     id: 'gaming',
     label: 'ألعاب',
-    url: '/src/assets/images/server_icon_gaming_1797679976007.jpg',
+    url: serverIconGaming,
   },
   {
     id: 'design',
     label: 'تصميم وبرمجة',
-    url: '/src/assets/images/server_icon_design_1797679977367.jpg',
+    url: serverIconDesign,
   },
 ] as const;
 
-export const WELCOME_HERO_IMAGE = '/src/assets/images/welcome_hero_banner_1797679977726.jpg';
+export const WELCOME_HERO_IMAGE = welcomeHeroBanner;
 
 export const LIMITS = {
   displayNameMax: 50,
@@ -157,7 +161,7 @@ export interface VoiceParticipantDoc {
   updatedAt?: Timestamp;
 }
 
-export type VoiceSignalType = 'request' | 'offer' | 'answer' | 'ice';
+export type VoiceSignalType = 'request' | 'offer' | 'answer' | 'ice' | 'sound';
 
 export interface VoiceSignalDoc {
   id: string;

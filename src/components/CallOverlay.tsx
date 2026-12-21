@@ -6,6 +6,8 @@ import {
   MicOff,
   PhoneCall,
   PhoneOff,
+  Video,
+  VideoOff,
   Volume2,
   X,
 } from 'lucide-react';
@@ -18,6 +20,10 @@ interface CallOverlayProps {
   outgoingCall: CallSessionDoc | null;
   activeDmCall: CallSessionDoc | null;
   dmRemoteStream: MediaStream | null;
+  dmRemoteVideoStream?: MediaStream | null;
+  dmLocalCameraStream?: MediaStream | null;
+  dmCameraEnabled?: boolean;
+  dmCameraError?: string | null;
   dmConnectionState: RTCPeerConnectionState;
   dmDurationSec: number;
   dmAudioBlocked: boolean;
@@ -30,6 +36,8 @@ interface CallOverlayProps {
   onEndActiveCall: (call: CallSessionDoc) => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
+  onToggleCamera?: () => void;
+  onClearCameraError?: () => void;
   onAudioBlocked: () => void;
   onUnlockAudio: () => void;
 }
@@ -46,6 +54,10 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   outgoingCall,
   activeDmCall,
   dmRemoteStream,
+  dmRemoteVideoStream = null,
+  dmLocalCameraStream = null,
+  dmCameraEnabled = false,
+  dmCameraError = null,
   dmConnectionState,
   dmDurationSec,
   dmAudioBlocked,
@@ -58,10 +70,14 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   onEndActiveCall,
   onToggleMute,
   onToggleDeafen,
+  onToggleCamera,
+  onClearCameraError,
   onAudioBlocked,
   onUnlockAudio,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -76,6 +92,28 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       el.srcObject = null;
     }
   }, [dmRemoteStream, deafened, onAudioBlocked]);
+
+  useEffect(() => {
+    const el = remoteVideoRef.current;
+    if (!el) return;
+    if (dmRemoteVideoStream) {
+      el.srcObject = dmRemoteVideoStream;
+      el.play().catch(() => {});
+    } else {
+      el.srcObject = null;
+    }
+  }, [dmRemoteVideoStream]);
+
+  useEffect(() => {
+    const el = localVideoRef.current;
+    if (!el) return;
+    if (dmCameraEnabled && dmLocalCameraStream) {
+      el.srcObject = dmLocalCameraStream;
+      el.play().catch(() => {});
+    } else {
+      el.srcObject = null;
+    }
+  }, [dmCameraEnabled, dmLocalCameraStream]);
 
   const handleUnlock = () => {
     const el = audioRef.current;
@@ -99,6 +137,8 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       ? activeDmCall.calleeAvatar
       : activeDmCall.callerAvatar
     : '';
+
+  const hasAnyVideo = Boolean(dmRemoteVideoStream || (dmCameraEnabled && dmLocalCameraStream));
 
   return (
     <>
@@ -192,9 +232,51 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
         </div>
       )}
 
-      {/* Active 1-on-1 DM Voice Call Dock */}
+      {/* Active 1-on-1 DM Voice & Video Call Dock */}
       {activeDmCall && (
-        <div className="fixed bottom-5 left-5 z-50 w-[300px] rounded-2xl border border-[#23a55a]/30 bg-[#1f1f23] p-3.5 shadow-2xl">
+        <div
+          className={`fixed bottom-5 left-5 z-50 rounded-2xl border border-[#23a55a]/30 bg-[#1f1f23] p-3.5 shadow-2xl transition-all ${
+            hasAnyVideo ? 'w-[340px] sm:w-[380px]' : 'w-[310px]'
+          }`}
+        >
+          {hasAnyVideo && (
+            <div className="relative mb-3 aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
+              {dmRemoteVideoStream ? (
+                <video
+                  ref={remoteVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="h-full w-full -scale-x-100 object-cover"
+                />
+              )}
+
+              {dmRemoteVideoStream && dmCameraEnabled && dmLocalCameraStream && (
+                <div className="absolute right-2 bottom-2 h-20 w-28 overflow-hidden rounded-lg bg-black shadow-lg ring-1 ring-white/25">
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="h-full w-full -scale-x-100 object-cover"
+                  />
+                </div>
+              )}
+
+              <div className="pointer-events-none absolute top-2 right-2 rounded-md bg-black/65 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+                {dmRemoteVideoStream ? activePeerName : 'كاميرتك'}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2.5">
             <div className="flex min-w-0 items-center gap-2.5">
               <Avatar
@@ -229,6 +311,22 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
             </button>
           </div>
 
+          {dmCameraError && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-[#da373c]/15 px-2.5 py-1.5 text-[11px] text-red-300">
+              <span>{dmCameraError}</span>
+              {onClearCameraError && (
+                <button
+                  type="button"
+                  onClick={onClearCameraError}
+                  aria-label="إغلاق التنبيه"
+                  className="shrink-0 text-red-200/80 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
           {dmMicError && (
             <div className="mt-2 rounded-lg bg-[#da373c]/15 px-2.5 py-1.5 text-[11px] text-red-300">
               {dmMicError}
@@ -257,7 +355,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
               }`}
             >
               {muted || deafened ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              <span>{muted || deafened ? 'مكتوم' : 'الميكروفون'}</span>
+              <span>{muted || deafened ? 'مكتوم' : 'المايك'}</span>
             </button>
             <button
               type="button"
@@ -273,8 +371,26 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
               ) : (
                 <Headphones className="h-3.5 w-3.5" />
               )}
-              <span>{deafened ? 'الصوت مكتوم' : 'السماعة'}</span>
+              <span>{deafened ? 'مكتوم' : 'السماعة'}</span>
             </button>
+            {onToggleCamera && (
+              <button
+                type="button"
+                onClick={onToggleCamera}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-colors ${
+                  dmCameraEnabled
+                    ? 'bg-[#23a55a] text-white hover:bg-[#1d8e4c]'
+                    : 'bg-[#2a2a2f] text-[#dbdee1] hover:bg-[#35353b]'
+                }`}
+              >
+                {dmCameraEnabled ? (
+                  <Video className="h-3.5 w-3.5" />
+                ) : (
+                  <VideoOff className="h-3.5 w-3.5" />
+                )}
+                <span>{dmCameraEnabled ? 'إيقاف' : 'كاميرا'}</span>
+              </button>
+            )}
           </div>
         </div>
       )}

@@ -6,8 +6,10 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { useSiteAdmin } from '../lib/adminContext';
 import { AppLanguage, tr } from '../lib/i18n';
 import { DmThreadDoc, UserPublicProfile } from '../types/chat';
+import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 import { PWAInstallButton } from './PWAInstallButton';
 import { UserControlBar } from './UserControlBar';
@@ -51,6 +53,7 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
   onOpenProfileSettings,
   onOpenFindUser,
 }) => {
+  const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const isSectionActive = (sec: HomeSection) => !activeThreadId && homeSection === sec;
 
   return (
@@ -161,9 +164,11 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
         ) : (
           threads.map((thread) => {
             const isA = thread.userAId === profile.uid;
+            const otherId = isA ? thread.userBId : thread.userAId;
             const otherName = isA ? thread.userBName : thread.userAName;
             const otherAvatar = isA ? thread.userBAvatar : thread.userAAvatar;
             const isActive = activeThreadId === thread.id;
+            const isOtherAdmin = Boolean(siteAdminUid && otherId === siteAdminUid);
 
             return (
               <button
@@ -175,8 +180,20 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
                     : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-body)]'
                 }`}
               >
-                <Avatar src={otherAvatar} name={otherName} size="sm" status="online" ringColor="border-[#121214]" />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{otherName}</span>
+                <Avatar
+                  src={otherAvatar}
+                  name={otherName}
+                  size="sm"
+                  status="online"
+                  ringColor="border-[#121214]"
+                  isAdmin={isOtherAdmin}
+                />
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span className={`truncate text-sm font-medium ${isOtherAdmin ? 'text-amber-200' : ''}`}>
+                    {otherName}
+                  </span>
+                  {isOtherAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
+                </div>
               </button>
             );
           })

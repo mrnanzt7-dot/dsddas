@@ -101,10 +101,52 @@ export const ringtone = new RingtoneController();
 export function sendDesktopNotification(
   title: string,
   body: string,
-  opts?: { tag?: string; onClick?: () => void }
+  opts?: { tag?: string; onClick?: () => void; requireInteraction?: boolean; vibrate?: number[] }
 ): void {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+
+  const isCall = Boolean(opts?.tag?.startsWith('call-'));
+  const notifOptions: NotificationOptions & { vibrate?: number[]; renotify?: boolean } = {
+    body,
+    tag: opts?.tag,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    requireInteraction: opts?.requireInteraction ?? isCall,
+    renotify: isCall,
+    vibrate: opts?.vibrate ?? (isCall ? [300, 150, 300, 150, 400] : [120]),
+  };
+
+  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (reg && typeof reg.showNotification === 'function') {
+          return reg.showNotification(title, notifOptions);
+        }
+        throw new Error('no-sw-reg');
+      })
+      .catch(() => {
+        try {
+          const n = new Notification(title, {
+            body,
+            tag: opts?.tag,
+            icon: '/pwa-192x192.png',
+          });
+          if (opts?.onClick) {
+            n.onclick = () => {
+              window.focus();
+              opts.onClick?.();
+              n.close();
+            };
+          }
+        } catch {
+          // Ignore blocked notification errors in embedded iframes
+        }
+      });
+    return;
+  }
+
   try {
     const n = new Notification(title, {
       body,

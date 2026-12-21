@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -16,6 +16,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Store,
+  Ticket,
   Wand2,
   X,
 } from 'lucide-react';
@@ -40,6 +41,9 @@ interface ShopViewProps {
   profile: UserPublicProfile;
   rewards: UserRewardsDoc;
   cosmetics: EquippedCosmetics;
+  isSiteOwner?: boolean;
+  onOpenGiveCoins?: () => void;
+  onOpenCoupons?: () => void;
   onBuyShopItem: (itemId: string) => Promise<void>;
   onEquipShopItem: (itemId: string, category: ShopCategory, variant?: string) => Promise<void>;
   onUnequipCosmetic: (kind: 'decoration' | 'nameplate' | 'effect') => void;
@@ -137,6 +141,9 @@ export const ShopView: React.FC<ShopViewProps> = ({
   profile,
   rewards,
   cosmetics,
+  isSiteOwner = false,
+  onOpenGiveCoins,
+  onOpenCoupons,
   onBuyShopItem,
   onEquipShopItem,
   onUnequipCosmetic,
@@ -158,6 +165,10 @@ export const ShopView: React.FC<ShopViewProps> = ({
   const [wishlist, setWishlist] = useState<string[]>(() => loadWishlist(profile.uid));
   const [busyId, setBusyId] = useState<string | null>(null);
   const [variantMap, setVariantMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setWishlist(loadWishlist(profile.uid));
+  }, [profile.uid]);
 
   const toggleWishlist = (itemId: string) => {
     setWishlist((prev) => {
@@ -603,6 +614,32 @@ export const ShopView: React.FC<ShopViewProps> = ({
             )}
           </button>
 
+          {/* Owner Give/Remove Coins & Nitro Shortcut */}
+          {isSiteOwner && onOpenGiveCoins && (
+            <button
+              type="button"
+              onClick={onOpenGiveCoins}
+              title="منح أو سحب الكوينز والنيترو"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 text-xs font-bold text-amber-300 transition-colors hover:bg-amber-400 hover:text-[#121214]"
+            >
+              <Coins className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">كوينز / نيترو</span>
+            </button>
+          )}
+
+          {/* Coupons button for everyone */}
+          {onOpenCoupons && (
+            <button
+              type="button"
+              onClick={onOpenCoupons}
+              title="تفعيل كوبون هدية"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-purple-400/35 bg-purple-500/15 px-2.5 text-xs font-bold text-purple-200 transition-colors hover:bg-purple-500 hover:text-white"
+            >
+              <Ticket className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">كوبون</span>
+            </button>
+          )}
+
           {/* Coins Balance Chip */}
           <div className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#1e1f24] px-2.5 text-xs font-bold text-amber-400">
             <Coins className="h-3.5 w-3.5" />
@@ -779,7 +816,7 @@ export const ShopView: React.FC<ShopViewProps> = ({
 
         {/* Collapsible Filter Sidebar (Item Type, Show Only, Color Swatches, Theme Pills) */}
         {showFilters && (
-          <aside className="custom-scroll w-[235px] shrink-0 overflow-y-auto border-r border-white/[0.06] bg-[#141518] p-4">
+          <aside className="custom-scroll w-[235px] shrink-0 overflow-y-auto border-s border-white/[0.06] bg-[#141518] p-4">
             <div className="space-y-6">
               {/* Item Type */}
               <div>

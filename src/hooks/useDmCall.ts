@@ -22,12 +22,18 @@ interface UseDmCallOptions {
 
 export interface DmCallAudioState {
   remoteStream: MediaStream | null;
+  remoteVideoStream: MediaStream | null;
+  localCameraStream: MediaStream | null;
+  cameraEnabled: boolean;
+  cameraError: string | null;
   connectionState: RTCPeerConnectionState;
   micError: string | null;
   audioBlocked: boolean;
   durationSec: number;
   clearAudioBlocked: () => void;
   markAudioBlocked: () => void;
+  toggleCamera: () => Promise<void>;
+  clearCameraError: () => void;
 }
 
 export function useDmCall({
@@ -37,6 +43,10 @@ export function useDmCall({
   deafened,
 }: UseDmCallOptions): DmCallAudioState {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteVideoStream, setRemoteVideoStream] = useState<MediaStream | null>(null);
+  const [localCameraStream, setLocalCameraStream] = useState<MediaStream | null>(null);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
   const [connectionState, setConnectionState] = useState<RTCPeerConnectionState>('new');
   const [micError, setMicError] = useState<string | null>(null);
   const [audioBlocked, setAudioBlocked] = useState(false);
@@ -44,11 +54,17 @@ export function useDmCall({
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const localCameraStreamRef = useRef<MediaStream | null>(null);
+  const videoSenderRef = useRef<RTCRtpSender | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const processedIdsRef = useRef<Set<string>>(new Set());
   const sessionIdRef = useRef<string>('');
   const mutedRef = useRef(muted);
   const deafenedRef = useRef(deafened);
+  const threadIdRef = useRef<string | null>(null);
+  const callIdRef = useRef<string | null>(null);
+  const peerUidRef = useRef<string | null>(null);
+  const uidRef = useRef<string | undefined>(uid);
 
   const callId = activeCall?.status === 'accepted' && activeCall.type === 'dm' ? activeCall.id : null;
   const threadId = activeCall?.threadId || null;
@@ -59,6 +75,13 @@ export function useDmCall({
         : activeCall.callerId
       : null;
   const isOfferer = Boolean(activeCall && uid && activeCall.callerId === uid);
+
+  useEffect(() => {
+    threadIdRef.current = threadId;
+    callIdRef.current = callId;
+    peerUidRef.current = peerUid;
+    uidRef.current = uid;
+  }, [threadId, callId, peerUid, uid]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -84,7 +107,140 @@ export function useDmCall({
     return () => window.clearInterval(timer);
   }, [callId]);
 
+  const stopLocalCamera = useCallback(() => {
+    if (localCameraStreamRef.current) {
+      localCameraStreamRef.current.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+      localCameraStreamRef.current = null;
+    }
+    setLocalCameraStream(null);
+    setCameraEnabled(false);
+  }, []);
+
+  const renegotiate = useCallback(async () => {
+    const pc = pcRef.current;
+    const myUid = uidRef.current;
+    const targetUid = peerUidRef.current;
+    const tId = threadIdRef.current;
+    const cId = callIdRef.current;
+    if (!pc || !myUid || !targetUid || !tId || !cId) return;
+
+    if (pc.signalingState !== 'stable') {
+      await sendDmCallSignal(tId, {
+        fromUid: myUid,
+        toUid: targetUid,
+        streamSessionId: sessionIdRef.current || cId,
+        type: 'request',
+        payload: '{}',
+      });
+      return;
+    }
+
+    try {
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: true,
+      });
+      await pc.setLocalDescription(offer);
+      await sendDmCallSignal(tId, {
+        fromUid: myUid,
+        toUid: targetUid,
+        streamSessionId: sessionIdRef.current || cId,
+        type: 'offer',
+        payload: JSON.stringify(offer),
+      });
+    } catch (err) {
+      console.warn('DM camera renegotiation failed:', err);
+    }
+  }, []);
+
+  const toggleCamera = useCallback(async () => {
+    setCameraError(null);
+    const pc = pcRef.current;
+    if (!pc || !callIdRef.current || !threadIdRef.current || !peerUidRef.current) {
+      setCameraError('يجب أن تكون داخل مكالمة جارية لتشغيل الكاميرا.');
+      return;
+    }
+
+    if (localCameraStreamRef.current) {
+      stopLocalCamera();
+      const sender = videoSenderRef.current;
+      if (sender) {
+        try {
+          await sender.replaceTrack(null);
+        } catch {
+          // Ignore replaceTrack error
+        }
+      }
+      await renegotiate();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('متصفحك لا يدعم تشغيل الكاميرا.');
+      return;
+    }
+
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 360 },
+          facingMode: 'user',
+        },
+        audio: false,
+      });
+
+      if (!pcRef.current || pcRef.current !== pc) {
+        camStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const videoTrack = camStream.getVideoTracks()[0];
+      if (!videoTrack) {
+        camStream.getTracks().forEach((t) => t.stop());
+        setCameraError('تعذر العثور على مسار الفيديو من الكاميرا.');
+        return;
+      }
+
+      videoTrack.onended = () => {
+        stopLocalCamera();
+        const sender = videoSenderRef.current;
+        if (sender) {
+          sender.replaceTrack(null).catch(() => {});
+        }
+        renegotiate();
+      };
+
+      localCameraStreamRef.current = camStream;
+      setLocalCameraStream(camStream);
+      setCameraEnabled(true);
+
+      if (videoSenderRef.current) {
+        await videoSenderRef.current.replaceTrack(videoTrack);
+      } else {
+        const existingVideoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (existingVideoSender) {
+          videoSenderRef.current = existingVideoSender;
+          await existingVideoSender.replaceTrack(videoTrack);
+        } else {
+          videoSenderRef.current = pc.addTrack(videoTrack, camStream);
+        }
+      }
+
+      await renegotiate();
+    } catch {
+      setCameraError('لم يتم منح إذن الكاميرا أو لا توجد كاميرا متصلة.');
+    }
+  }, [renegotiate, stopLocalCamera]);
+
+  const clearCameraError = useCallback(() => setCameraError(null), []);
+
   const cleanup = useCallback(() => {
+    stopLocalCamera();
+    videoSenderRef.current = null;
     if (pcRef.current) {
       pcRef.current.onicecandidate = null;
       pcRef.current.ontrack = null;
@@ -100,10 +256,12 @@ export function useDmCall({
     processedIdsRef.current.clear();
     sessionIdRef.current = '';
     setRemoteStream(null);
+    setRemoteVideoStream(null);
     setConnectionState('new');
     setMicError(null);
+    setCameraError(null);
     setAudioBlocked(false);
-  }, []);
+  }, [stopLocalCamera]);
 
   useEffect(() => {
     if (!callId || !threadId || !uid || !peerUid) {
@@ -174,9 +332,35 @@ export function useDmCall({
         pc.addTransceiver('audio', { direction: 'recvonly' });
       }
 
+      // Pre-allocate a video transceiver so camera can be toggled on/off smoothly
+      const videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+      videoSenderRef.current = videoTransceiver.sender;
+
       pc.ontrack = (event) => {
-        const incoming = event.streams[0] || new MediaStream([event.track]);
-        setRemoteStream(incoming);
+        if (event.track.kind === 'audio') {
+          const incoming = event.streams[0] || new MediaStream([event.track]);
+          setRemoteStream(incoming);
+          return;
+        }
+        if (event.track.kind === 'video') {
+          const vt = event.track;
+          const syncVideo = () => {
+            if (cancelled || pcRef.current !== pc) return;
+            if (vt.readyState === 'live' && !vt.muted) {
+              setRemoteVideoStream(new MediaStream([vt]));
+            } else {
+              setRemoteVideoStream(null);
+            }
+          };
+          vt.onunmute = syncVideo;
+          vt.onmute = () => {
+            if (!cancelled && pcRef.current === pc) setRemoteVideoStream(null);
+          };
+          vt.onended = () => {
+            if (!cancelled && pcRef.current === pc) setRemoteVideoStream(null);
+          };
+          syncVideo();
+        }
       };
 
       pc.onicecandidate = (event) => {
@@ -199,7 +383,10 @@ export function useDmCall({
 
       if (isOfferer) {
         try {
-          const offer = await pc.createOffer({ offerToReceiveAudio: true });
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: true,
+          });
           await pc.setLocalDescription(offer);
           await sendDmCallSignal(threadId, {
             fromUid: uid,
@@ -235,8 +422,20 @@ export function useDmCall({
         if (!pc) return;
 
         try {
-          if (sig.type === 'offer') {
+          if (sig.type === 'request') {
+            if (pc.signalingState === 'stable') {
+              await renegotiate();
+            }
+          } else if (sig.type === 'offer') {
             const desc = JSON.parse(sig.payload) as RTCSessionDescriptionInit;
+            // Handle glare cleanly: polite peer rolls back
+            if (pc.signalingState !== 'stable') {
+              if (!isOfferer) {
+                await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+              } else {
+                return;
+              }
+            }
             await pc.setRemoteDescription(new RTCSessionDescription(desc));
             await flushIce(pc);
             const answer = await pc.createAnswer();
@@ -273,18 +472,24 @@ export function useDmCall({
       unsub();
       cleanup();
     };
-  }, [callId, threadId, uid, peerUid, isOfferer, cleanup]);
+  }, [callId, threadId, uid, peerUid, isOfferer, cleanup, renegotiate]);
 
   const markAudioBlocked = useCallback(() => setAudioBlocked(true), []);
   const clearAudioBlocked = useCallback(() => setAudioBlocked(false), []);
 
   return {
     remoteStream,
+    remoteVideoStream,
+    localCameraStream,
+    cameraEnabled,
+    cameraError,
     connectionState,
     micError,
     audioBlocked,
     durationSec,
     markAudioBlocked,
     clearAudioBlocked,
+    toggleCamera,
+    clearCameraError,
   };
 }

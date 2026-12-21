@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Crown, MessageCircle, Shield, UserMinus } from 'lucide-react';
+import { useSiteAdmin } from '../lib/adminContext';
 import { MemberRole, ROLE_LABELS, ServerMemberDoc, STATUS_LABELS } from '../types/chat';
+import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 
 interface MemberSidebarProps {
@@ -21,6 +23,7 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
   onKickMember,
 }) => {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const isOwner = myRole === 'owner';
 
   const groups = useMemo(() => {
@@ -52,6 +55,7 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
               {group.list.map((member) => {
                 const isMe = member.uid === currentUserId;
                 const isOpen = selectedUid === member.uid;
+                const isSiteAdmin = Boolean(siteAdminUid && member.uid === siteAdminUid);
 
                 return (
                   <div key={member.uid} className="relative">
@@ -67,82 +71,163 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
                         size="sm"
                         status={member.status}
                         ringColor="border-[#121214]"
+                        isAdmin={isSiteAdmin}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[13.5px] font-medium text-[#f1f5f9]">
+                          <span
+                            className={`truncate text-[13.5px] font-medium ${
+                              isSiteAdmin ? 'text-amber-200' : 'text-[#f1f5f9]'
+                            }`}
+                          >
                             {member.displayName}
                           </span>
-                          {member.role === 'owner' && (
-                            <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                          )}
-                          {member.role === 'admin' && (
-                            <Shield className="h-3.5 w-3.5 shrink-0 text-[#a5b4fc]" />
+                          {isSiteAdmin ? (
+                            <AdminCrownBadge label={siteAdminLabel} compact />
+                          ) : (
+                            <>
+                              {member.role === 'owner' && (
+                                <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                              )}
+                              {member.role === 'admin' && (
+                                <Shield className="h-3.5 w-3.5 shrink-0 text-[#a5b4fc]" />
+                              )}
+                            </>
                           )}
                         </div>
                         <div className="truncate text-[11px] text-[#64748b]">
-                          {member.customStatus || STATUS_LABELS[member.status]}
+                          {member.customStatus || (isSiteAdmin ? 'صاحب الموقع' : STATUS_LABELS[member.status])}
                         </div>
                       </div>
                     </button>
 
                     {isOpen && (
-                      <div className="mt-1.5 mb-2 rounded-xl border border-white/[0.08] bg-[#1f1f23] p-2.5 text-xs shadow-xl">
-                        <div className="mb-2">
-                          <div className="font-bold text-[#f1f5f9]">{member.displayName}</div>
-                          <div className="mt-0.5 text-[11px] text-[#64748b]">
-                            @{member.username} · {ROLE_LABELS[member.role]}
+                      <div className="mt-1.5 mb-2.5 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#1a1a1e] text-xs shadow-2xl">
+                        {/* Profile Card Banner */}
+                        <div
+                          className={`relative h-14 w-full bg-gradient-to-l ${
+                            isSiteAdmin
+                              ? 'from-amber-500/70 via-yellow-500/45 to-[#3d2b09]'
+                              : member.role === 'owner'
+                                ? 'from-amber-500/55 via-orange-500/30 to-[#2b2016]'
+                                : member.role === 'admin'
+                                  ? 'from-[#5865f2]/70 via-indigo-500/40 to-[#1f2242]'
+                                  : 'from-[#334155]/70 via-[#1f2937]/60 to-[#1a1a1e]'
+                          }`}
+                        >
+                          <div className="absolute -bottom-6 right-3">
+                            <Avatar
+                              src={member.photoURL}
+                              name={member.displayName}
+                              size="lg"
+                              status={member.status}
+                              ringColor="border-[#1a1a1e]"
+                              isAdmin={isSiteAdmin}
+                            />
                           </div>
                         </div>
 
-                        {!isMe ? (
-                          <div className="space-y-1 border-t border-white/[0.06] pt-2">
-                            <button
-                              onClick={() => {
-                                setSelectedUid(null);
-                                onStartDm(member);
-                              }}
-                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[#e2e8f0] transition-colors hover:bg-[#5865f2] hover:text-white"
+                        <div className="px-3 pt-8 pb-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`truncate text-sm font-bold ${
+                                isSiteAdmin ? 'text-amber-200' : 'text-[#f1f5f9]'
+                              }`}
                             >
-                              <MessageCircle className="h-3.5 w-3.5" />
-                              <span>إرسال رسالة خاصة</span>
-                            </button>
+                              {member.displayName}
+                            </span>
+                            {isSiteAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
+                          </div>
 
-                            {isOwner && member.role !== 'owner' && (
-                              <>
-                                <button
-                                  onClick={() => {
-                                    setSelectedUid(null);
-                                    onChangeRole(
-                                      member.uid,
-                                      member.role === 'admin' ? 'member' : 'admin'
-                                    );
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[#a5b4fc] transition-colors hover:bg-[#5865f2]/20"
-                                >
-                                  <Shield className="h-3.5 w-3.5" />
-                                  <span>
-                                    {member.role === 'admin' ? 'إلغاء الإشراف' : 'ترقية إلى مشرف'}
-                                  </span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    setSelectedUid(null);
-                                    onKickMember(member.uid);
-                                  }}
-                                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-red-400 transition-colors hover:bg-red-500 hover:text-white"
-                                >
-                                  <UserMinus className="h-3.5 w-3.5" />
-                                  <span>إزالة من السيرفر</span>
-                                </button>
-                              </>
-                            )}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#94a3b8]">
+                            <span dir="ltr" className="truncate font-mono text-[10.5px]">
+                              @{member.username}
+                            </span>
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                isSiteAdmin
+                                  ? 'bg-amber-400/20 text-amber-200'
+                                  : member.role === 'owner'
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : member.role === 'admin'
+                                      ? 'bg-[#5865f2]/20 text-[#a5b4fc]'
+                                      : 'bg-white/[0.06] text-[#cbd5e1]'
+                              }`}
+                            >
+                              {isSiteAdmin ? 'الأدمن' : ROLE_LABELS[member.role]}
+                            </span>
                           </div>
-                        ) : (
-                          <div className="border-t border-white/[0.06] pt-2 text-[11px] text-[#64748b]">
-                            هذا هو حسابك الحالي.
+
+                          <div className="mt-2 flex items-center gap-1.5 text-[11px] text-[#cbd5e1]">
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                member.status === 'online'
+                                  ? 'bg-[#23a55a]'
+                                  : member.status === 'idle'
+                                    ? 'bg-[#f0b232]'
+                                    : member.status === 'dnd'
+                                      ? 'bg-[#f23f43]'
+                                      : 'bg-[#80848e]'
+                              }`}
+                            />
+                            <span>{STATUS_LABELS[member.status]}</span>
                           </div>
-                        )}
+
+                          {member.customStatus && (
+                            <div className="mt-2 rounded-lg bg-[#121214] px-2.5 py-1.5 text-[11px] leading-4 text-[#cbd5e1] ring-1 ring-white/[0.05]">
+                              {member.customStatus}
+                            </div>
+                          )}
+
+                          {!isMe ? (
+                            <div className="mt-2.5 space-y-1 border-t border-white/[0.06] pt-2.5">
+                              <button
+                                onClick={() => {
+                                  setSelectedUid(null);
+                                  onStartDm(member);
+                                }}
+                                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#5865f2] px-2.5 py-1.5 font-semibold text-white transition-colors hover:bg-[#4752c4]"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                <span>إرسال رسالة خاصة</span>
+                              </button>
+
+                              {isOwner && member.role !== 'owner' && (
+                                <div className="grid grid-cols-2 gap-1 pt-0.5">
+                                  <button
+                                    onClick={() => {
+                                      setSelectedUid(null);
+                                      onChangeRole(
+                                        member.uid,
+                                        member.role === 'admin' ? 'member' : 'admin'
+                                      );
+                                    }}
+                                    className="flex items-center justify-center gap-1 rounded-lg bg-[#5865f2]/15 px-2 py-1.5 text-[11px] font-medium text-[#a5b4fc] transition-colors hover:bg-[#5865f2]/30"
+                                  >
+                                    <Shield className="h-3 w-3" />
+                                    <span className="truncate">
+                                      {member.role === 'admin' ? 'إزالة إشراف' : 'ترقية'}
+                                    </span>
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setSelectedUid(null);
+                                      onKickMember(member.uid);
+                                    }}
+                                    className="flex items-center justify-center gap-1 rounded-lg bg-red-500/15 px-2 py-1.5 text-[11px] font-medium text-red-300 transition-colors hover:bg-red-500 hover:text-white"
+                                  >
+                                    <UserMinus className="h-3 w-3" />
+                                    <span>طرد</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="mt-2.5 border-t border-white/[0.06] pt-2 text-[11px] text-[#64748b]">
+                              هذا هو حسابك الحالي.
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>

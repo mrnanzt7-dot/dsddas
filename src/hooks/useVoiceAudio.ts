@@ -30,11 +30,17 @@ export interface VoiceAudioState {
   localMicStream: MediaStream | null;
   micError: string | null;
   remoteStreams: RemoteAudioStream[];
+  localCameraStream: MediaStream | null;
+  cameraEnabled: boolean;
+  cameraError: string | null;
+  remoteCameraStreams: RemoteAudioStream[];
   peerStates: Record<string, RTCPeerConnectionState>;
   audioBlocked: boolean;
   markAudioBlocked: () => void;
   clearAudioBlocked: () => void;
   retryPeerConnections: () => void;
+  toggleCamera: () => Promise<void>;
+  clearCameraError: () => void;
 }
 
 export function useVoiceAudio({
@@ -47,10 +53,15 @@ export function useVoiceAudio({
   const [localMicStream, setLocalMicStream] = useState<MediaStream | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<RemoteAudioStream[]>([]);
+  const [localCameraStream, setLocalCameraStream] = useState<MediaStream | null>(null);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [remoteCameraStreams, setRemoteCameraStreams] = useState<RemoteAudioStream[]>([]);
   const [peerStates, setPeerStates] = useState<Record<string, RTCPeerConnectionState>>({});
   const [audioBlocked, setAudioBlocked] = useState(false);
 
   const localStreamRef = useRef<MediaStream | null>(null);
+  const localCameraStreamRef = useRef<MediaStream | null>(null);
   const connectedVoiceRef = useRef(connectedVoice);
   const uidRef = useRef(uid);
   const mutedRef = useRef(muted);
@@ -82,6 +93,18 @@ export function useVoiceAudio({
     }
   }, [muted, deafened]);
 
+  const stopLocalCamera = useCallback(() => {
+    if (localCameraStreamRef.current) {
+      localCameraStreamRef.current.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+      localCameraStreamRef.current = null;
+    }
+    setLocalCameraStream(null);
+    setCameraEnabled(false);
+  }, []);
+
   const setPeerState = useCallback((peerUid: string, state: RTCPeerConnectionState | null) => {
     setPeerStates((prev) => {
       if (state === null) {
@@ -92,6 +115,16 @@ export function useVoiceAudio({
       }
       if (prev[peerUid] === state) return prev;
       return { ...prev, [peerUid]: state };
+    });
+  }, []);
+
+  const setRemoteCameraTrack = useCallback((peerUid: string, track: MediaStreamTrack | null) => {
+    setRemoteCameraStreams((prev) => {
+      const filtered = prev.filter((item) => item.uid !== peerUid);
+      if (!track || track.readyState !== 'live' || track.muted) {
+        return filtered;
+      }
+      return [...filtered, { uid: peerUid, stream: new MediaStream([track]) }];
     });
   }, []);
 
@@ -110,6 +143,7 @@ export function useVoiceAudio({
       retriedIceRef.current.delete(peerUid);
       setPeerState(peerUid, null);
       setRemoteStreams((prev) => prev.filter((item) => item.uid !== peerUid));
+      setRemoteCameraStreams((prev) => prev.filter((item) => item.uid !== peerUid));
     },
     [setPeerState]
   );
@@ -127,18 +161,28 @@ export function useVoiceAudio({
     retriedIceRef.current.clear();
     setPeerStates({});
     setRemoteStreams([]);
+    setRemoteCameraStreams([]);
   }, []);
 
   const attachLocalTracks = useCallback((pc: RTCPeerConnection) => {
-    const stream = localStreamRef.current;
-    if (!stream) return;
     const existingTrackIds = new Set(pc.getSenders().map((s) => s.track?.id).filter(Boolean));
-    stream.getAudioTracks().forEach((track) => {
-      track.enabled = !mutedRef.current && !deafenedRef.current;
-      if (!existingTrackIds.has(track.id)) {
-        pc.addTrack(track, stream);
-      }
-    });
+    const audioStream = localStreamRef.current;
+    if (audioStream) {
+      audioStream.getAudioTracks().forEach((track) => {
+        track.enabled = !mutedRef.current && !deafenedRef.current;
+        if (!existingTrackIds.has(track.id)) {
+          pc.addTrack(track, audioStream);
+        }
+      });
+    }
+    const camStream = localCameraStreamRef.current;
+    if (camStream) {
+      camStream.getVideoTracks().forEach((track) => {
+        if (track.readyState === 'live' && !existingTrackIds.has(track.id)) {
+          pc.addTrack(track, camStream);
+        }
+      });
+    }
   }, []);
 
   const createPeerConnection = useCallback(
@@ -153,11 +197,31 @@ export function useVoiceAudio({
       attachLocalTracks(pc);
 
       pc.ontrack = (event) => {
-        const incoming = event.streams[0] || new MediaStream([event.track]);
-        setRemoteStreams((prev) => {
-          const filtered = prev.filter((item) => item.uid !== peerUid);
-          return [...filtered, { uid: peerUid, stream: incoming }];
-        });
+        if (event.track.kind === 'audio') {
+          const incoming = event.streams[0] || new MediaStream([event.track]);
+          setRemoteStreams((prev) => {
+            const filtered = prev.filter((item) => item.uid !== peerUid);
+            return [...filtered, { uid: peerUid, stream: incoming }];
+          });
+          return;
+        }
+        if (event.track.kind === 'video') {
+          const videoTrack = event.track;
+          const syncVideo = () => {
+            if (peersRef.current.get(peerUid) !== pc) return;
+            setRemoteCameraTrack(peerUid, videoTrack);
+          };
+          videoTrack.onunmute = syncVideo;
+          videoTrack.onmute = () => {
+            if (peersRef.current.get(peerUid) !== pc) return;
+            setRemoteCameraTrack(peerUid, null);
+          };
+          videoTrack.onended = () => {
+            if (peersRef.current.get(peerUid) !== pc) return;
+            setRemoteCameraTrack(peerUid, null);
+          };
+          syncVideo();
+        }
       };
 
       pc.onicecandidate = (event) => {
@@ -191,7 +255,7 @@ export function useVoiceAudio({
 
       return pc;
     },
-    [attachLocalTracks, closePeer, setPeerState]
+    [attachLocalTracks, closePeer, setPeerState, setRemoteCameraTrack]
   );
 
   const initiateOfferTo = useCallback(
@@ -208,9 +272,16 @@ export function useVoiceAudio({
       if (pc.getTransceivers().filter((t) => t.receiver.track.kind === 'audio').length === 0) {
         pc.addTransceiver('audio', { direction: 'recvonly' });
       }
+      // Ensure a video transceiver exists so camera tracks can be received anytime
+      if (pc.getTransceivers().filter((t) => t.receiver.track.kind === 'video').length === 0) {
+        pc.addTransceiver('video', { direction: 'recvonly' });
+      }
 
       try {
-        const offer = await pc.createOffer({ offerToReceiveAudio: true });
+        const offer = await pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true,
+        });
         await pc.setLocalDescription(offer);
         await sendVoiceSignal(voice.serverId, voice.channelId, {
           fromUid: myUid,
@@ -227,12 +298,85 @@ export function useVoiceAudio({
     [closePeer, createPeerConnection]
   );
 
+  const renegotiateAllPeers = useCallback(() => {
+    const myUid = uidRef.current;
+    const voice = connectedVoiceRef.current;
+    if (!myUid || !voice) return;
+    const existingPeerUids = Array.from(peersRef.current.keys());
+    existingPeerUids.forEach((peerUid) => {
+      if (myUid > peerUid) {
+        initiateOfferTo(peerUid, true);
+      } else {
+        sendVoiceSignal(voice.serverId, voice.channelId, {
+          fromUid: myUid,
+          toUid: peerUid,
+          streamSessionId: makeSafeId('aud'),
+          type: 'request',
+          payload: '{}',
+        });
+      }
+    });
+  }, [initiateOfferTo]);
+
+  const toggleCamera = useCallback(async () => {
+    setCameraError(null);
+    if (!connectedVoiceRef.current || !uidRef.current) {
+      setCameraError('انضم إلى غرفة صوتية أولاً لتشغيل الكاميرا.');
+      return;
+    }
+
+    if (localCameraStreamRef.current) {
+      stopLocalCamera();
+      renegotiateAllPeers();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('متصفحك لا يدعم تشغيل الكاميرا.');
+      return;
+    }
+
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 360 },
+          facingMode: 'user',
+        },
+        audio: false,
+      });
+
+      if (!connectedVoiceRef.current || !uidRef.current) {
+        camStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const videoTrack = camStream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => {
+          stopLocalCamera();
+          renegotiateAllPeers();
+        };
+      }
+
+      localCameraStreamRef.current = camStream;
+      setLocalCameraStream(camStream);
+      setCameraEnabled(true);
+      renegotiateAllPeers();
+    } catch {
+      setCameraError('لم يتم منح إذن الكاميرا أو لا توجد كاميرا متصلة.');
+    }
+  }, [renegotiateAllPeers, stopLocalCamera]);
+
+  const clearCameraError = useCallback(() => setCameraError(null), []);
+
   const serverId = connectedVoice?.serverId || null;
   const channelId = connectedVoice?.channelId || null;
 
   // Capture local microphone stream once per voice connection
   useEffect(() => {
     if (!uid || !serverId || !channelId) {
+      stopLocalCamera();
       closeAllPeers();
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -240,6 +384,7 @@ export function useVoiceAudio({
       }
       setLocalMicStream(null);
       setMicError(null);
+      setCameraError(null);
       setAudioBlocked(false);
       return;
     }
@@ -305,6 +450,7 @@ export function useVoiceAudio({
 
     return () => {
       cancelled = true;
+      stopLocalCamera();
       closeAllPeers();
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -312,9 +458,9 @@ export function useVoiceAudio({
       }
       setLocalMicStream(null);
     };
-  }, [uid, serverId, channelId, closeAllPeers, initiateOfferTo]);
+  }, [uid, serverId, channelId, closeAllPeers, initiateOfferTo, stopLocalCamera]);
 
-  // Listen to WebRTC audio signaling (filtered strictly to 'aud_' prefix so screen share never collides)
+  // Listen to WebRTC audio+camera signaling (filtered strictly to 'aud_' prefix so screen share never collides)
   useEffect(() => {
     if (!uid || !serverId || !channelId) return;
 
@@ -355,7 +501,7 @@ export function useVoiceAudio({
           .sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
 
         docs.forEach((sig) => {
-          // Only consume audio mesh signals; leave screen share signals untouched
+          // Only consume audio/camera mesh signals; leave screen share signals untouched
           if (!sig.streamSessionId || !sig.streamSessionId.startsWith('aud_')) return;
           if (processedIdsRef.current.has(sig.id)) return;
           processedIdsRef.current.add(sig.id);
@@ -479,10 +625,16 @@ export function useVoiceAudio({
     localMicStream,
     micError,
     remoteStreams,
+    localCameraStream,
+    cameraEnabled,
+    cameraError,
+    remoteCameraStreams,
     peerStates,
     audioBlocked,
     markAudioBlocked: useCallback(() => setAudioBlocked(true), []),
     clearAudioBlocked: useCallback(() => setAudioBlocked(false), []),
     retryPeerConnections,
+    toggleCamera,
+    clearCameraError,
   };
 }

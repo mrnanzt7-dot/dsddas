@@ -1,7 +1,9 @@
 import React from 'react';
 import { ChevronDown, HeadphoneOff, Headphones, Mic, MicOff, Settings } from 'lucide-react';
+import { useIsSiteAdmin, useSiteAdmin } from '../lib/adminContext';
 import { AppLanguage, tr } from '../lib/i18n';
 import { STATUS_LABELS, UserPublicProfile } from '../types/chat';
+import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 
 interface UserControlBarProps {
@@ -29,12 +31,15 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
   onToggleDeafen,
   onOpenProfileSettings,
 }) => {
+  const isAdmin = useIsSiteAdmin(profile.uid);
+  const { siteAdminLabel } = useSiteAdmin();
+
   return (
     <div className="shrink-0 p-2 pt-1">
       <div
-        className={`relative flex h-[56px] items-center justify-between gap-1 overflow-hidden rounded-xl border border-white/[0.06] px-2 shadow-lg ${
-          nameplateBgClass || 'bg-[var(--bg-control)]'
-        }`}
+        className={`relative flex h-[56px] items-center justify-between gap-1 rounded-xl border px-2 shadow-lg ${
+          isAdmin ? 'border-amber-400/40' : 'border-white/[0.06]'
+        } ${nameplateBgClass || 'bg-[var(--bg-control)]'}`}
       >
         <button
           onClick={onOpenProfileSettings}
@@ -49,13 +54,21 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
             ringColor="border-[#1f1f23]"
             decorationId={decorationId}
             decorationVariant={decorationVariant}
+            isAdmin={isAdmin}
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold leading-tight text-[var(--text-primary)] drop-shadow">
-              {profile.displayName}
+            <div className="flex items-center gap-1">
+              <span
+                className={`truncate text-[13px] font-semibold leading-tight drop-shadow ${
+                  isAdmin ? 'text-amber-200' : 'text-[var(--text-primary)]'
+                }`}
+              >
+                {profile.displayName}
+              </span>
+              {isAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
             </div>
             <div className="truncate text-[11px] leading-tight text-[var(--text-secondary)]">
-              {profile.customStatus || STATUS_LABELS[profile.status]}
+              {profile.customStatus || (isAdmin ? 'حساب الأدمن' : STATUS_LABELS[profile.status])}
             </div>
           </div>
         </button>

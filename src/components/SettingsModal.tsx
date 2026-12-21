@@ -24,6 +24,7 @@ import {
   Send,
   Shield,
   Sparkles,
+  Ticket,
   Trash2,
   User,
   Volume2,
@@ -34,6 +35,12 @@ import {
   reauthenticateWithCredential,
   updatePassword,
 } from 'firebase/auth';
+import {
+  disableBackgroundPush,
+  enableBackgroundPush,
+  getSavedPushToken,
+  hasVapidKey,
+} from '../lib/fcm';
 import { auth, normalizeAuthPassword } from '../lib/firebase';
 import { getLanguageDir, SUPPORTED_LANGUAGES, tr } from '../lib/i18n';
 import {
@@ -57,6 +64,7 @@ import {
   UserPublicProfile,
   UserStatus,
 } from '../types/chat';
+import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -96,6 +104,7 @@ interface SettingsModalProps {
   threads: DmThreadDoc[];
   joinedServerCount: number;
   initialTab?: SettingsTabId;
+  onOpenCoupons?: () => void;
   onClose: () => void;
   onSaveProfile: (updates: {
     displayName: string;
@@ -157,6 +166,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   threads,
   joinedServerCount,
   initialTab = 'account',
+  onOpenCoupons,
   onClose,
   onSaveProfile,
   onEquipShopItem,
@@ -207,10 +217,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const micCtxRef = useRef<AudioContext | null>(null);
   const micRafRef = useRef<number | null>(null);
 
-  // Notification permission state
+  // Notification permission & FCM background push state
   const [notifPerm, setNotifPerm] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied'
   );
+  const [pushTokenActive, setPushTokenActive] = useState<boolean>(() => Boolean(getSavedPushToken()));
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const vapidReady = hasVapidKey();
 
   // Sync profile fields when profile updates externally
   useEffect(() => {
@@ -512,6 +526,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleEnableBackgroundPush = async () => {
+    setPushBusy(true);
+    setPushMessage(null);
+    try {
+      const res = await enableBackgroundPush(profile.uid);
+      if (res.ok) {
+        setNotifPerm('granted');
+        setPushTokenActive(true);
+        onUpdatePrefs({ desktopNotifications: true, callNotifications: true, dmNotifications: true });
+        setPushMessage({
+          ok: true,
+          text: 'تم تسجيل هذا الجهاز لاستقبال إشعارات المكالمات والرسائل في الخلفية.',
+        });
+      } else {
+        setPushMessage({ ok: false, text: res.message });
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisableBackgroundPush = async () => {
+    setPushBusy(true);
+    setPushMessage(null);
+    try {
+      await disableBackgroundPush(profile.uid);
+      setPushTokenActive(false);
+      setPushMessage({ ok: true, text: 'تم إيقاف إشعارات الخلفية على هذا الجهاز.' });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
   return (
     <div
       dir={dir}
@@ -657,6 +704,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ringColor="border-[#111214]"
                       decorationId={cosmetics?.decorationId}
                       decorationVariant={cosmetics?.decorationVariant}
+                      isAdmin={isSiteOwner}
                     />
                     <button
                       type="button"
@@ -667,11 +715,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </button>
                   </div>
                   <div className="mt-3">
-                    <div className="text-lg font-bold text-white">
-                      {displayName || profile.displayName}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`text-lg font-bold ${
+                          isSiteOwner ? 'text-amber-200' : 'text-white'
+                        }`}
+                      >
+                        {displayName || profile.displayName}
+                      </span>
+                      {isSiteOwner && <AdminCrownBadge label="أدمن" />}
                     </div>
                     <div className="font-mono text-xs text-[#949ba4]">
                       @{username || profile.username}
+                      {isSiteOwner ? ' · صاحب الموقع والأدمن' : ''}
                     </div>
                   </div>
                 </div>
@@ -775,9 +831,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-5 rounded-2xl border border-white/[0.06] bg-[#1b1c20] p-5">
-                <Avatar src={photoURL} name={profile.displayName} size="xl" status={profile.status} />
+                <Avatar
+                  src={photoURL}
+                  name={profile.displayName}
+                  size="xl"
+                  status={profile.status}
+                  isAdmin={isSiteOwner}
+                />
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="text-sm font-bold text-white">{profile.displayName}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-sm font-bold ${isSiteOwner ? 'text-amber-200' : 'text-white'}`}>
+                      {profile.displayName}
+                    </span>
+                    {isSiteOwner && <AdminCrownBadge label="أدمن" compact />}
+                  </div>
                   <div className="text-xs text-[#949ba4]">
                     يدعم الصور الرمزية الفورية أو روابط الصور الخارجية الآمنة (حتى {LIMITS.photoURLMax} حرف).
                   </div>
@@ -961,6 +1028,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   الهدايا التي كسبتها من المهام — يمكنك تفعيلها لنفسك أو إرسالها لصديق كبطاقة هدية في الرسائل الخاصة!
                 </p>
               </div>
+
+              {onOpenCoupons && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-400/20 text-amber-300">
+                      <Ticket className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-white">لديك رمز كوبون هدية؟</div>
+                      <div className="text-xs text-[#cbd5e1]">
+                        أدخل الرمز الآن لتحصل على كوينز أو نيترو أو عناصر متجر فوراً.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenCoupons}
+                    className="rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-[#121214] hover:bg-amber-400"
+                  >
+                    تفعيل كوبون
+                  </button>
+                </div>
+              )}
 
               {inventoryGifts.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#1b1c20] p-8 text-center">
@@ -1518,6 +1608,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>{tr(lang, 'testNotif')}</span>
                   </button>
                 </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#23a55a]/25 bg-[#1b1c20] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-white">
+                      إشعارات الخلفية للأندرويد (FCM)
+                    </div>
+                    <div className="mt-0.5 text-xs leading-5 text-[#949ba4]">
+                      الحالة:{' '}
+                      <span
+                        className={`font-semibold ${
+                          pushTokenActive
+                            ? 'text-[#23a55a]'
+                            : vapidReady
+                              ? 'text-amber-300'
+                              : 'text-[#cbd5e1]'
+                        }`}
+                      >
+                        {pushTokenActive
+                          ? 'مفعّل على هذا الجهاز'
+                          : vapidReady
+                            ? 'جاهز للتفعيل'
+                            : 'بانتظار مفتاح Web Push (VAPID)'}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-5 text-[#8b96ad]">
+                      يُسجّل هاتفك في Firebase Cloud Messaging لاستقبال رنين المكالمات وإشعارات الرسائل حتى بعد إغلاق التطبيق بالكامل.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    {pushTokenActive ? (
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={handleDisableBackgroundPush}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/15 px-3.5 py-2 text-xs font-bold text-red-200 hover:bg-red-500/25 disabled:opacity-60"
+                      >
+                        {pushBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>إيقاف على هذا الجهاز</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={handleEnableBackgroundPush}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#23a55a] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#1d8e4c] disabled:opacity-60"
+                      >
+                        {pushBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>تفعيل إشعارات الخلفية</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {pushMessage && (
+                  <div
+                    className={`mt-3 rounded-lg px-3 py-2 text-xs ${
+                      pushMessage.ok
+                        ? 'bg-[#23a55a]/15 text-[#6ee7b7]'
+                        : 'bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    {pushMessage.text}
+                  </div>
+                )}
               </div>
 
               <ToggleSwitch

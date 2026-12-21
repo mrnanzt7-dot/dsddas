@@ -10,8 +10,10 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -37,7 +39,7 @@ import {
 } from '../types/chat';
 import { PreparedAttachment, splitBase64IntoChunks } from './attachments';
 import { db, handleFirestoreError, OperationType, usernameToHandleKey } from './firebase';
-import { UserRewardsDoc } from './shopCatalog';
+import { defaultUserRewards, UserRewardsDoc } from './shopCatalog';
 
 function trimTo(val: string, max: number): string {
   return val.trim().slice(0, max);
@@ -800,11 +802,37 @@ export async function updateVoiceState(
       payload
     );
   } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'not-found') return;
     handleFirestoreError(
       error,
       OperationType.UPDATE,
       `servers/${serverId}/channels/${channelId}/voiceParticipants/${uid}`
     );
+  }
+}
+
+export async function heartbeatVoiceChannel(
+  uid: string,
+  serverId: string,
+  channelId: string
+): Promise<'ok' | 'missing' | 'error'> {
+  try {
+    await updateDoc(
+      doc(db, 'servers', serverId, 'channels', channelId, 'voiceParticipants', uid),
+      { updatedAt: serverTimestamp() }
+    );
+    return 'ok';
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'not-found') return 'missing';
+    return 'error';
   }
 }
 
@@ -1214,6 +1242,420 @@ export async function grantUserNitro(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `nitroGrants/${params.targetUid}`);
+  }
+}
+
+export async function getUserRewardsBalance(targetUid: string): Promise<number> {
+  const ref = doc(db, 'users', targetUid, 'rewards', 'state');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return 0;
+    const data = snap.data() as Partial<UserRewardsDoc>;
+    return typeof data.coins === 'number' && Number.isFinite(data.coins)
+      ? Math.max(0, Math.min(100000, Math.round(data.coins)))
+      : 0;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${targetUid}/rewards/state`);
+  }
+}
+
+export async function getUserRewardsAndNitro(targetUid: string): Promise<{
+  coins: number;
+  tempNitroUntilMs: number;
+  grantActive: boolean;
+  grantExpiresAtMs: number;
+}> {
+  try {
+    const [rewardsSnap, grantSnap] = await Promise.all([
+      getDoc(doc(db, 'users', targetUid, 'rewards', 'state')),
+      getDoc(doc(db, 'nitroGrants', targetUid)),
+    ]);
+    const rData = rewardsSnap.exists() ? (rewardsSnap.data() as Partial<UserRewardsDoc>) : null;
+    const gData = grantSnap.exists()
+      ? (grantSnap.data() as { active?: boolean; expiresAtMs?: number })
+      : null;
+    const coins =
+      rData && typeof rData.coins === 'number' && Number.isFinite(rData.coins)
+        ? Math.max(0, Math.min(100000, Math.round(rData.coins)))
+        : 0;
+    const tempNitroUntilMs =
+      rData && typeof rData.tempNitroUntilMs === 'number' && Number.isFinite(rData.tempNitroUntilMs)
+        ? Math.max(0, Math.round(rData.tempNitroUntilMs))
+        : 0;
+    return {
+      coins,
+      tempNitroUntilMs,
+      grantActive: Boolean(gData?.active),
+      grantExpiresAtMs:
+        gData && typeof gData.expiresAtMs === 'number' && Number.isFinite(gData.expiresAtMs)
+          ? Math.max(0, Math.round(gData.expiresAtMs))
+          : 0,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${targetUid}/rewards/state`);
+  }
+}
+
+export async function revokeAllUserNitro(params: {
+  targetUid: string;
+  grantedBy: string;
+}): Promise<void> {
+  const grantRef = doc(db, 'nitroGrants', params.targetUid);
+  const rewardsRef = doc(db, 'users', params.targetUid, 'rewards', 'state');
+  try {
+    await setDoc(grantRef, {
+      uid: params.targetUid,
+      active: false,
+      expiresAtMs: 0,
+      grantedBy: trimTo(params.grantedBy, 120),
+      updatedAt: serverTimestamp(),
+    });
+    const rewardsSnap = await getDoc(rewardsRef);
+    if (rewardsSnap.exists()) {
+      const data = rewardsSnap.data() as Partial<UserRewardsDoc>;
+      if ((data.tempNitroUntilMs || 0) > 0) {
+        await updateDoc(rewardsRef, {
+          tempNitroUntilMs: 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `nitroGrants/${params.targetUid}`);
+  }
+}
+
+export async function deleteNitroGrant(targetUid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'nitroGrants', targetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `nitroGrants/${targetUid}`);
+  }
+}
+
+export async function publishSiteAdminMarker(uid: string, label = 'أدمن'): Promise<void> {
+  try {
+    await setDoc(doc(db, 'appConfig', 'admin'), {
+      uid,
+      label: trimTo(label, 24) || 'أدمن',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Could not publish admin marker:', error);
+  }
+}
+
+export async function grantUserCoins(params: {
+  targetUid: string;
+  amount: number;
+  mode: 'add' | 'subtract' | 'set';
+}): Promise<number> {
+  const ref = doc(db, 'users', params.targetUid, 'rewards', 'state');
+  const safeAmount = Math.max(0, Math.min(100000, Math.round(params.amount)));
+  try {
+    return await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      const currentCoins = snap.exists()
+        ? Math.max(0, Math.round(Number((snap.data() as Partial<UserRewardsDoc>).coins || 0)))
+        : 0;
+      const computed =
+        params.mode === 'set'
+          ? safeAmount
+          : params.mode === 'subtract'
+            ? currentCoins - safeAmount
+            : currentCoins + safeAmount;
+      const nextCoins = Math.max(0, Math.min(100000, Math.round(computed)));
+
+      if (!snap.exists()) {
+        const base = defaultUserRewards(params.targetUid);
+        tx.set(ref, {
+          ...base,
+          coins: nextCoins,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(ref, {
+          coins: nextCoins,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return nextCoins;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${params.targetUid}/rewards/state`);
+  }
+}
+
+export type CouponGiftKind = 'none' | 'nitro5' | 'nitro10' | 'coins50';
+
+export interface CouponDoc {
+  code: string;
+  title: string;
+  coins: number;
+  nitroMinutes: number;
+  itemId: string;
+  giftKind: CouponGiftKind;
+  maxUses: number;
+  usedCount: number;
+  expiresAtMs: number;
+  active: boolean;
+  createdBy: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface CouponRedemptionDoc {
+  uid: string;
+  code: string;
+  displayName: string;
+  redeemedAt?: Timestamp | null;
+}
+
+export interface RedeemCouponResult {
+  ok: boolean;
+  error?: string;
+  coupon?: CouponDoc;
+  addedCoins?: number;
+  addedNitroMinutes?: number;
+  unlockedItemId?: string;
+  addedGiftKind?: CouponGiftKind;
+  nextRewards?: UserRewardsDoc;
+}
+
+export function normalizeCouponCode(raw: string): string {
+  return raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+}
+
+export async function listCoupons(): Promise<CouponDoc[]> {
+  try {
+    const q = query(collection(db, 'coupons'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as CouponDoc)
+      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+  } catch (error) {
+    console.warn('Could not list coupons:', error);
+    return [];
+  }
+}
+
+export async function createCoupon(params: {
+  code: string;
+  title: string;
+  coins: number;
+  nitroMinutes: number;
+  itemId: string;
+  giftKind: CouponGiftKind;
+  maxUses: number;
+  expiresAtMs: number;
+  createdBy: string;
+}): Promise<CouponDoc> {
+  const code = normalizeCouponCode(params.code);
+  if (code.length < 4 || code.length > 24) {
+    throw new Error('رمز الكوبون يجب أن يكون بين 4 و 24 حرفاً إنجليزياً أو رقماً.');
+  }
+  const ref = doc(db, 'coupons', code);
+  const existing = await getDoc(ref);
+  if (existing.exists()) {
+    throw new Error('هذا الكوبون موجود بالفعل. اختر رمزاً آخر.');
+  }
+  const docData: CouponDoc = {
+    code,
+    title: trimTo(params.title || 'هدية مجلس', 60) || 'هدية مجلس',
+    coins: Math.max(0, Math.min(50000, Math.round(params.coins || 0))),
+    nitroMinutes: Math.max(0, Math.min(10, Math.round(params.nitroMinutes || 0))),
+    itemId: trimTo(params.itemId || '', 64),
+    giftKind: params.giftKind || 'none',
+    maxUses: Math.max(1, Math.min(10000, Math.round(params.maxUses || 1))),
+    usedCount: 0,
+    expiresAtMs: Math.max(0, Math.round(params.expiresAtMs || 0)),
+    active: true,
+    createdBy: params.createdBy,
+  };
+  try {
+    await setDoc(ref, {
+      ...docData,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return docData;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `coupons/${code}`);
+  }
+}
+
+export async function toggleCouponActive(code: string, active: boolean): Promise<void> {
+  const clean = normalizeCouponCode(code);
+  try {
+    await updateDoc(doc(db, 'coupons', clean), {
+      active,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `coupons/${clean}`);
+  }
+}
+
+export async function deleteCoupon(code: string): Promise<void> {
+  const clean = normalizeCouponCode(code);
+  try {
+    await deleteDoc(doc(db, 'coupons', clean));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `coupons/${clean}`);
+  }
+}
+
+export async function listCouponRedemptions(code: string): Promise<CouponRedemptionDoc[]> {
+  const clean = normalizeCouponCode(code);
+  try {
+    const q = query(collection(db, 'coupons', clean, 'redemptions'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as CouponRedemptionDoc)
+      .sort((a, b) => (b.redeemedAt?.toMillis?.() || 0) - (a.redeemedAt?.toMillis?.() || 0));
+  } catch (error) {
+    console.warn('Could not list coupon redemptions:', error);
+    return [];
+  }
+}
+
+export async function redeemCouponCode(params: {
+  code: string;
+  uid: string;
+  displayName: string;
+}): Promise<RedeemCouponResult> {
+  const code = normalizeCouponCode(params.code);
+  if (code.length < 4) {
+    return { ok: false, error: 'يرجى إدخال رمز كوبون صحيح (4 أحرف على الأقل).' };
+  }
+
+  const couponRef = doc(db, 'coupons', code);
+  const redemptionRef = doc(db, 'coupons', code, 'redemptions', params.uid);
+  const rewardsRef = doc(db, 'users', params.uid, 'rewards', 'state');
+
+  let pendingNitroFollowUp: number | null = null;
+  try {
+    const result = await runTransaction(db, async (tx) => {
+      pendingNitroFollowUp = null;
+      const [couponSnap, redemptionSnap, rewardsSnap] = await Promise.all([
+        tx.get(couponRef),
+        tx.get(redemptionRef),
+        tx.get(rewardsRef),
+      ]);
+
+      if (!couponSnap.exists()) {
+        return { ok: false, error: 'رمز الكوبون غير موجود أو غير صحيح.' };
+      }
+
+      const coupon = couponSnap.data() as CouponDoc;
+      if (!coupon.active) {
+        return { ok: false, error: 'هذا الكوبون موقوف حالياً من صاحب الموقع.' };
+      }
+
+      const now = Date.now();
+      if (coupon.expiresAtMs > 0 && now > coupon.expiresAtMs) {
+        return { ok: false, error: 'انتهت صلاحية هذا الكوبون.' };
+      }
+
+      if (redemptionSnap.exists()) {
+        return { ok: false, error: 'لقد قمت بتفعيل هذا الكوبون من قبل.' };
+      }
+
+      if (coupon.usedCount >= coupon.maxUses) {
+        return { ok: false, error: 'تم استنفاد العدد الأقصى لاستخدامات هذا الكوبون.' };
+      }
+
+      const base = rewardsSnap.exists()
+        ? { ...defaultUserRewards(params.uid), ...(rewardsSnap.data() as Partial<UserRewardsDoc>) }
+        : defaultUserRewards(params.uid);
+
+      const addedCoins = Math.max(0, Math.round(coupon.coins || 0));
+      const nextCoins = Math.min(100000, Math.max(0, Math.round(base.coins || 0)) + addedCoins);
+
+      const addedNitroMinutes = Math.max(0, Math.min(10, Math.round(coupon.nitroMinutes || 0)));
+      const targetNitroUntil =
+        addedNitroMinutes > 0 ? now + addedNitroMinutes * 60 * 1000 : base.tempNitroUntilMs || 0;
+      const nextTempNitroUntilMs =
+        addedNitroMinutes > 0
+          ? Math.min(now + 10 * 60 * 1000, Math.max(base.tempNitroUntilMs || 0, targetNitroUntil))
+          : base.tempNitroUntilMs || 0;
+
+      const currentOwned = Array.isArray(base.ownedItems) ? base.ownedItems : [];
+      const unlockedItemId =
+        coupon.itemId && !currentOwned.includes(coupon.itemId) && currentOwned.length < 60
+          ? coupon.itemId
+          : '';
+      const nextOwnedItems = unlockedItemId ? [...currentOwned, unlockedItemId] : currentOwned;
+
+      const nextRewards: UserRewardsDoc = {
+        uid: params.uid,
+        coins: nextCoins,
+        callSeconds: Math.max(0, Math.round(base.callSeconds || 0)),
+        messagesSent: Math.max(0, Math.round(base.messagesSent || 0)),
+        invitesSent: Math.max(0, Math.round(base.invitesSent || 0)),
+        claimedQuests: Array.isArray(base.claimedQuests) ? base.claimedQuests.slice(0, 20) : [],
+        ownedItems: nextOwnedItems.slice(0, 60),
+        equippedTheme: trimTo(base.equippedTheme || '', 64),
+        equippedBadge: trimTo(base.equippedBadge || '', 64),
+        tempNitroUntilMs: nextTempNitroUntilMs,
+      };
+
+      // All writes after reads
+      tx.set(redemptionRef, {
+        uid: params.uid,
+        code,
+        displayName: trimTo(params.displayName || 'عضو', 50) || 'عضو',
+        redeemedAt: serverTimestamp(),
+      });
+
+      tx.update(couponRef, {
+        usedCount: coupon.usedCount + 1,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (!rewardsSnap.exists()) {
+        tx.set(rewardsRef, {
+          ...nextRewards,
+          tempNitroUntilMs: 0,
+          updatedAt: serverTimestamp(),
+        });
+        if (addedNitroMinutes > 0) {
+          pendingNitroFollowUp = nextTempNitroUntilMs;
+        }
+      } else {
+        tx.update(rewardsRef, {
+          coins: nextRewards.coins,
+          ownedItems: nextRewards.ownedItems,
+          tempNitroUntilMs: nextRewards.tempNitroUntilMs,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      return {
+        ok: true,
+        coupon,
+        addedCoins,
+        addedNitroMinutes,
+        unlockedItemId,
+        addedGiftKind: coupon.giftKind || 'none',
+        nextRewards,
+      };
+    });
+
+    if (result.ok && pendingNitroFollowUp) {
+      await updateDoc(rewardsRef, {
+        tempNitroUntilMs: pendingNitroFollowUp,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+    return result;
+  } catch (error) {
+    console.warn('Coupon redemption error:', error);
+    return { ok: false, error: 'تعذّر تفعيل الكوبون حالياً. حاول مرة أخرى.' };
   }
 }
 

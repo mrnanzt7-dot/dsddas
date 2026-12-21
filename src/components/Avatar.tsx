@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { STATUS_LABELS, UserStatus } from '../types/chat';
+import { AdminAvatarCrown } from './AdminBadge';
 import { AvatarDecorationOverlay } from './AvatarDecoration';
 
 interface AvatarProps {
@@ -12,6 +13,7 @@ interface AvatarProps {
   className?: string;
   decorationId?: string;
   decorationVariant?: string;
+  isAdmin?: boolean;
 }
 
 const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
@@ -74,24 +76,27 @@ export const Avatar: React.FC<AvatarProps> = ({
   className = '',
   decorationId,
   decorationVariant,
+  isAdmin = false,
 }) => {
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(src && src.trim().length > 0 && !failed);
   const shapeClass = square ? 'rounded-2xl' : 'rounded-full';
+  const adminRingClass = isAdmin && !square ? 'ring-2 ring-amber-400/80 ring-offset-1 ring-offset-[#121214]' : '';
 
   return (
     <div className={`relative inline-flex shrink-0 ${SIZE_CLASSES[size]} ${className}`}>
+      {isAdmin && !square && <AdminAvatarCrown size={size} />}
       {showImage ? (
         <img
           src={src}
           alt={name}
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className={`h-full w-full object-cover ${shapeClass}`}
+          className={`h-full w-full object-cover ${shapeClass} ${adminRingClass}`}
         />
       ) : (
         <div
-          className={`flex h-full w-full items-center justify-center font-display font-bold select-none ${shapeClass} ${getToneClass(
+          className={`flex h-full w-full items-center justify-center font-display font-bold select-none ${shapeClass} ${adminRingClass} ${getToneClass(
             name
           )}`}
           aria-label={name}

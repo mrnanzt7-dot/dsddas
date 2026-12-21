@@ -217,7 +217,7 @@ service cloud.firestore {
         isValidId(data.fromUid) &&
         isValidId(data.toUid) &&
         isValidId(data.streamSessionId) &&
-        data.type is string && data.type in ['request', 'offer', 'answer', 'ice'] &&
+        data.type is string && data.type in ['request', 'offer', 'answer', 'ice', 'sound'] &&
         data.payload is string && data.payload.size() <= 20000 &&
         data.createdAt is timestamp;
     }
@@ -352,6 +352,54 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSiteAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'label', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'label', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 24 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCouponCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 24 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidCoupon(data) {
+      return data.keys().hasAll(['code', 'title', 'coins', 'nitroMinutes', 'itemId', 'giftKind', 'maxUses', 'usedCount', 'expiresAtMs', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'title', 'coins', 'nitroMinutes', 'itemId', 'giftKind', 'maxUses', 'usedCount', 'expiresAtMs', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidCouponCode(data.code) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+        data.coins is number && data.coins >= 0 && data.coins <= 50000 &&
+        data.nitroMinutes is number && data.nitroMinutes >= 0 && data.nitroMinutes <= 10 &&
+        data.itemId is string && data.itemId.size() <= 64 &&
+        data.giftKind is string && data.giftKind in ['none', 'nitro5', 'nitro10', 'coins50'] &&
+        data.maxUses is number && data.maxUses >= 1 && data.maxUses <= 10000 &&
+        data.usedCount is number && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+        data.expiresAtMs is number && data.expiresAtMs >= 0 &&
+        data.active is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCouponRedemption(data) {
+      return data.keys().hasAll(['uid', 'code', 'displayName', 'redeemedAt']) &&
+        data.keys().hasOnly(['uid', 'code', 'displayName', 'redeemedAt']) &&
+        isValidId(data.uid) &&
+        isValidCouponCode(data.code) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+        data.redeemedAt is timestamp;
+    }
+
+    function isValidPushToken(data) {
+      return data.keys().hasAll(['token', 'platform', 'userAgent', 'updatedAt']) &&
+        data.keys().hasOnly(['token', 'platform', 'userAgent', 'updatedAt']) &&
+        data.token is string && data.token.size() >= 20 && data.token.size() <= 500 &&
+        data.platform is string && data.platform in ['android', 'ios', 'desktop', 'web'] &&
+        data.userAgent is string && data.userAgent.size() <= 240 &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Public user profile (NO PII)
@@ -406,19 +454,36 @@ service cloud.firestore {
 
       // 3b. Per-user rewards, shop items, quest progress, and temp quest Nitro
       match /rewards/{docId} {
-        allow get: if isOwner(userId) && isValidId(userId) && docId == 'state';
+        allow get: if (isOwner(userId) || isSiteOwner()) && isValidId(userId) && docId == 'state';
         allow list: if false;
-        allow create: if isOwner(userId) && isVerifiedEmail() && isValidId(userId) && docId == 'state' &&
+        allow create: if (isOwner(userId) || isSiteOwner()) && isVerifiedEmail() && isValidId(userId) && docId == 'state' &&
           isValidUserRewards(incoming()) &&
           incoming().uid == userId &&
           incoming().tempNitroUntilMs == 0 &&
           incoming().updatedAt == request.time;
-        allow update: if isOwner(userId) && isVerifiedEmail() && isValidId(userId) && docId == 'state' &&
+        allow update: if isVerifiedEmail() && isValidId(userId) && docId == 'state' &&
           isValidUserRewards(incoming()) &&
           incoming().uid == existing().uid &&
-          incoming().tempNitroUntilMs <= request.time.toMillis() + 660000 &&
-          incoming().updatedAt == request.time;
+          incoming().updatedAt == request.time && (
+            (isOwner(userId) && incoming().tempNitroUntilMs <= request.time.toMillis() + 660000) ||
+            (isSiteOwner() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'tempNitroUntilMs', 'updatedAt']) &&
+              (incoming().tempNitroUntilMs == existing().tempNitroUntilMs || incoming().tempNitroUntilMs == 0))
+          );
         allow delete: if false;
+      }
+
+      // 3c. Owner-only FCM Web Push device tokens
+      match /pushTokens/{tokenId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(tokenId);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(tokenId) &&
+          isValidPushToken(incoming()) &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(tokenId) &&
+          isValidPushToken(incoming()) &&
+          incoming().updatedAt == request.time;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(tokenId);
       }
     }
 
@@ -552,7 +617,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['muted', 'deafened', 'speaking', 'screenSharing', 'updatedAt']);
           allow delete: if isSignedIn() && isVerifiedEmail() && isValidId(serverId) && isValidId(channelId) && isValidId(participantId) &&
             isServerMember(serverId) &&
-            (participantId == request.auth.uid || isServerAdminOrOwner(serverId));
+            (participantId == request.auth.uid || isServerAdminOrOwner(serverId) || (existing().updatedAt is timestamp && existing().updatedAt < request.time - duration.value(45, 's')));
         }
 
         // 8b. Ephemeral WebRTC Signaling for Screen Sharing
@@ -739,6 +804,62 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().updatedAt == request.time;
       allow delete: if isSiteOwner() && isValidId(userId);
+    }
+
+    // 14. Public non-PII marker identifying the site admin UID so everyone sees the admin crown
+    match /appConfig/{docId} {
+      allow get: if isSignedIn() && docId == 'admin';
+      allow list: if false;
+      allow create: if isSiteOwner() && docId == 'admin' &&
+        isValidSiteAdminDoc(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isSiteOwner() && docId == 'admin' &&
+        isValidSiteAdminDoc(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 15. Gift coupons (exact-code lookup for users, full management for site owner, atomic single-use redemption)
+    match /coupons/{code} {
+      allow get: if isSignedIn() && isValidCouponCode(code);
+      allow list: if isSiteOwner();
+      allow create: if isSiteOwner() && isValidCouponCode(code) &&
+        isValidCoupon(incoming()) &&
+        incoming().code == code &&
+        incoming().usedCount == 0 &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidCouponCode(code) &&
+        isValidCoupon(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSiteOwner() || (
+            existing().active == true &&
+            (existing().expiresAtMs == 0 || existing().expiresAtMs > request.time.toMillis()) &&
+            existing().usedCount < existing().maxUses &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']) &&
+            incoming().usedCount == existing().usedCount + 1 &&
+            existsAfter(/databases/$(database)/documents/coupons/$(code)/redemptions/$(request.auth.uid))
+          )
+        );
+      allow delete: if isSiteOwner() && isValidCouponCode(code);
+
+      match /redemptions/{userId} {
+        allow get: if isSignedIn() && isValidCouponCode(code) && isValidId(userId) && (isOwner(userId) || isSiteOwner());
+        allow list: if isSiteOwner() && isValidCouponCode(code);
+        allow create: if isOwner(userId) && isValidCouponCode(code) && isValidId(userId) &&
+          isValidCouponRedemption(incoming()) &&
+          incoming().uid == userId &&
+          incoming().code == code &&
+          incoming().redeemedAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
     }
   }
 }
