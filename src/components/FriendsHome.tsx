@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   Coins,
+  Copy,
   Crown,
   Flame,
   Gift,
@@ -11,6 +12,7 @@ import {
   Lock,
   MessageCircle,
   MonitorUp,
+  PhoneCall,
   Search,
   ShieldCheck,
   Sparkles,
@@ -21,6 +23,7 @@ import {
   Unlock,
   UserPlus,
   Users,
+  Video,
   Volume2,
 } from 'lucide-react';
 import { FoundUserSummary } from '../lib/firestoreActions';
@@ -77,6 +80,13 @@ interface FriendsHomeProps {
   onOpenGiveCoins?: () => void;
   onOpenCoupons?: (tab?: 'redeem' | 'manage') => void;
   onOpenShop: () => void;
+  onCallFriend?: (target: {
+    uid: string;
+    displayName: string;
+    photoURL: string;
+    threadId: string;
+    video?: boolean;
+  }) => Promise<void>;
 }
 
 export const FriendsHome: React.FC<FriendsHomeProps> = ({
@@ -103,9 +113,12 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
   onOpenGiveCoins,
   onOpenCoupons,
   onOpenShop,
+  onCallFriend,
 }) => {
   const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const [friendTab, setFriendTab] = useState<'all' | 'online' | 'add'>('all');
+  const [friendFilter, setFriendFilter] = useState('');
+  const [copiedUsername, setCopiedUsername] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [searching, setSearching] = useState(false);
   const [foundUser, setFoundUser] = useState<FoundUserSummary | null>(null);
@@ -133,9 +146,35 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
         displayName: isA ? t.userBName : t.userAName,
         photoURL: isA ? t.userBAvatar : t.userAAvatar,
         lastMessageText: t.lastMessageText,
+        lastMessageMs: t.lastMessageAt?.toMillis?.() || 0,
       };
     });
   }, [threads, profile.uid]);
+
+  const filteredFriendsList = useMemo(() => {
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const base =
+      friendTab === 'online'
+        ? friendsList.filter((f) => f.lastMessageMs >= dayAgo)
+        : friendsList;
+    const q = friendFilter.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (f) =>
+        f.displayName.toLowerCase().includes(q) ||
+        (f.lastMessageText || '').toLowerCase().includes(q)
+    );
+  }, [friendsList, friendFilter, friendTab]);
+
+  const handleCopyUsername = async () => {
+    try {
+      await navigator.clipboard.writeText(profile.username);
+      setCopiedUsername(true);
+      window.setTimeout(() => setCopiedUsername(false), 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  };
 
   const activeVoiceItems = useMemo(() => {
     const out: Array<{ participant: VoiceParticipantDoc; channelName: string }> = [];
@@ -197,7 +236,7 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
   // ==================== NITRO SECTION (LOCKED + OWNER CONTROL) ====================
   if (section === 'nitro') {
     return (
-      <div className="flex min-w-0 flex-1 flex-col bg-[#1a1a1e]">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1a1a1e] md:rounded-[24px] md:border md:border-white/[0.06]">
         <header className="flex h-12 shrink-0 items-center justify-between gap-2.5 border-b border-white/[0.06] px-5">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-5 w-5 text-[#e879f9]" />
@@ -495,7 +534,7 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
     };
 
     return (
-      <div className="flex min-w-0 flex-1 flex-col bg-[#1a1a1e]">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1a1a1e] md:rounded-[24px] md:border md:border-white/[0.06]">
         <header className="flex h-12 shrink-0 items-center justify-between gap-2.5 border-b border-white/[0.06] px-5">
           <div className="flex items-center gap-2.5">
             <Trophy className="h-5 w-5 text-[#e879f9]" />
@@ -703,7 +742,7 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
 
   // ==================== FRIENDS HOME (DEFAULT) ====================
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-[#1a1a1e]">
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#1a1a1e] md:rounded-[24px] md:border md:border-white/[0.06]">
       {/* Friends Top Toolbar */}
       <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] px-4">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
@@ -721,7 +760,7 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
                 : 'text-[#949ba4] hover:bg-[#242429] hover:text-white'
             }`}
           >
-            متصل
+            الأحدث
           </button>
           <button
             type="button"
@@ -767,6 +806,32 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
               <p className="mt-1 text-xs text-[#949ba4]">
                 يمكنك إضافة صديق ومراسلته عبر كتابة اسم المستخدم الخاص به بالضبط.
               </p>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#202024] px-3.5 py-2.5 text-xs">
+                <span className="text-[#949ba4]">
+                  اسم المستخدم الخاص بك:{' '}
+                  <strong className="font-mono text-white" dir="ltr">
+                    {profile.username}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyUsername}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2a2a31] px-2.5 py-1 text-[11px] font-semibold text-[#e2e8f0] transition-colors hover:bg-[#5865f2] hover:text-white"
+                >
+                  {copiedUsername ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[#23a55a]" />
+                      <span>تم النسخ</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>نسخ</span>
+                    </>
+                  )}
+                </button>
+              </div>
 
               <form onSubmit={handleAddFriendSearch} className="mt-4 flex items-center gap-2">
                 <div className="flex flex-1 items-center gap-2 rounded-xl border border-white/[0.08] bg-[#121214] px-3.5 py-2.5 focus-within:border-[#5865f2]">
@@ -844,57 +909,126 @@ export const FriendsHome: React.FC<FriendsHomeProps> = ({
             </div>
           ) : (
             <div className="space-y-1">
-              <div className="mb-2 text-[11px] font-semibold tracking-wide text-[#949ba4]">
-                {friendTab === 'online' ? 'متصل' : 'جميع الأصدقاء'} — {friendsList.length}
+              <div className="mb-3 flex items-center gap-2 rounded-xl border border-white/[0.06] bg-[#121214] px-3 py-2 focus-within:border-[#5865f2]/60">
+                <Search className="h-4 w-4 shrink-0 text-[#64748b]" />
+                <input
+                  type="text"
+                  value={friendFilter}
+                  onChange={(e) => setFriendFilter(e.target.value)}
+                  placeholder="ابحث في أصدقائك أو آخر رسالة..."
+                  className="w-full bg-transparent text-xs text-white placeholder-[#64748b] outline-none"
+                />
+                {friendFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setFriendFilter('')}
+                    className="shrink-0 text-[11px] text-[#94a3b8] hover:text-white"
+                  >
+                    مسح
+                  </button>
+                )}
               </div>
-              {friendsList.map((f) => {
-                const isFriendAdmin = Boolean(siteAdminUid && f.uid === siteAdminUid);
-                return (
-                <div
-                  key={f.threadId}
-                  className="flex items-center justify-between gap-3 rounded-xl border-t border-white/[0.05] px-3 py-3 transition-colors hover:bg-[#242429]"
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectThread(f.threadId)}
-                    className="flex min-w-0 flex-1 items-center gap-3 text-right"
-                  >
-                    <Avatar
-                      src={f.photoURL}
-                      name={f.displayName}
-                      size="md"
-                      status="online"
-                      ringColor="border-[#1a1a1e]"
-                      isAdmin={isFriendAdmin}
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`truncate text-sm font-semibold ${
-                            isFriendAdmin ? 'text-amber-200' : 'text-[#f2f3f5]'
-                          }`}
-                        >
-                          {f.displayName}
-                        </span>
-                        {isFriendAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
-                      </div>
-                      <div className="truncate text-xs text-[#949ba4]">
-                        {f.lastMessageText || 'متصل'}
-                      </div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSelectThread(f.threadId)}
-                    title="فتح المحادثة"
-                    aria-label="فتح المحادثة"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#121214] text-[#b5bac1] transition-colors hover:text-white"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                  </button>
+
+              <div className="mb-2 text-[11px] font-semibold tracking-wide text-[#949ba4]">
+                {friendTab === 'online' ? 'نشطون آخر 24 ساعة' : 'جميع الأصدقاء'} — {filteredFriendsList.length}
+              </div>
+
+              {filteredFriendsList.length === 0 ? (
+                <div className="rounded-xl border border-white/[0.06] bg-[#202024] p-6 text-center text-xs text-[#949ba4]">
+                  {friendFilter.trim()
+                    ? `لا توجد نتائج مطابقة لعبارة «${friendFilter.trim()}».`
+                    : 'لا توجد محادثات نشطة خلال آخر 24 ساعة.'}
                 </div>
-                );
-              })}
+              ) : (
+                filteredFriendsList.map((f) => {
+                  const isFriendAdmin = Boolean(siteAdminUid && f.uid === siteAdminUid);
+                  return (
+                  <div
+                    key={f.threadId}
+                    className="flex items-center justify-between gap-2 rounded-xl border-t border-white/[0.05] px-3 py-3 transition-colors hover:bg-[#242429]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectThread(f.threadId)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-right"
+                    >
+                      <Avatar
+                        src={f.photoURL}
+                        name={f.displayName}
+                        size="md"
+                        status="online"
+                        ringColor="border-[#1a1a1e]"
+                        isAdmin={isFriendAdmin}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`truncate text-sm font-semibold ${
+                              isFriendAdmin ? 'text-amber-200' : 'text-[#f2f3f5]'
+                            }`}
+                          >
+                            {f.displayName}
+                          </span>
+                          {isFriendAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
+                        </div>
+                        <div className="truncate text-xs text-[#949ba4]">
+                          {f.lastMessageText || 'متصل'}
+                        </div>
+                      </div>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {onCallFriend && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onCallFriend({
+                                uid: f.uid,
+                                displayName: f.displayName,
+                                photoURL: f.photoURL,
+                                threadId: f.threadId,
+                                video: true,
+                              })
+                            }
+                            title="مكالمة فيديو"
+                            aria-label={`مكالمة فيديو مع ${f.displayName}`}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#121214] text-[#a5b4fc] transition-colors hover:bg-[#5865f2] hover:text-white"
+                          >
+                            <Video className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onCallFriend({
+                                uid: f.uid,
+                                displayName: f.displayName,
+                                photoURL: f.photoURL,
+                                threadId: f.threadId,
+                                video: false,
+                              })
+                            }
+                            title="مكالمة صوتية"
+                            aria-label={`مكالمة صوتية مع ${f.displayName}`}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#121214] text-[#23a55a] transition-colors hover:bg-[#23a55a] hover:text-white"
+                          >
+                            <PhoneCall className="h-4 w-4" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onSelectThread(f.threadId)}
+                        title="فتح المحادثة"
+                        aria-label="فتح المحادثة"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#121214] text-[#b5bac1] transition-colors hover:bg-[#2a2a31] hover:text-white"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  );
+                })
+              )}
             </div>
           )}
         </div>

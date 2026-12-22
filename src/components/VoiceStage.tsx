@@ -173,9 +173,29 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   const [showSoundboard, setShowSoundboard] = useState(false);
   const [volumePopoverUid, setVolumePopoverUid] = useState<string | null>(null);
   const [soundCooldown, setSoundCooldown] = useState(false);
+  const [sessionSeconds, setSessionSeconds] = useState(0);
   const [videoMeta, setVideoMeta] = useState<{ width: number; height: number; fps?: number } | null>(
     null
   );
+
+  useEffect(() => {
+    if (!isConnectedHere) {
+      setSessionSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSessionSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isConnectedHere, channel.id]);
+
+  const formatSessionTimer = (total: number) => {
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
 
   const showingLocal = isSharing && Boolean(localStream);
   const showingRemote = !showingLocal && Boolean(watchingUid);
@@ -286,19 +306,24 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
   const isStageActive = showingLocal || showingRemote;
 
   return (
-    <div className="flex min-w-0 flex-1 flex-col bg-[#111114]">
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#111114] md:rounded-[24px] md:border md:border-white/[0.06]">
       {/* Voice Top Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#121214]/90 px-5 backdrop-blur-sm">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#121214]/90 px-3 backdrop-blur-sm sm:gap-3 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#23a55a]/15 text-[#23a55a]">
             <Volume2 className="h-4 w-4" />
           </span>
           <h1 className="truncate font-display text-[15px] font-bold text-[#f1f5f9] whitespace-nowrap shrink-0">
             {channel.name}
           </h1>
-          <span className="text-xs text-[#64748b] whitespace-nowrap shrink-0 tabular-nums">
+          <span className="hidden text-xs text-[#64748b] whitespace-nowrap shrink-0 tabular-nums sm:inline">
             · {participants.length} مشارك
           </span>
+          {isConnectedHere && (
+            <span className="shrink-0 font-mono text-[11px] font-semibold text-[#23a55a] tabular-nums whitespace-nowrap">
+              · {formatSessionTimer(sessionSeconds)}
+            </span>
+          )}
           {(isSharing || Boolean(firstOtherSharer)) && (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-red-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white whitespace-nowrap">
               <Radio className="h-2.5 w-2.5" />
@@ -307,17 +332,17 @@ export const VoiceStage: React.FC<VoiceStageProps> = ({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {onInviteFriend && (
             <button
               type="button"
               onClick={onInviteFriend}
               title="دعوة صديق للمكالمة"
               aria-label="دعوة صديق للمكالمة"
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#5865f2] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#4752c4] whitespace-nowrap"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#5865f2] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#4752c4] whitespace-nowrap sm:px-3"
             >
               <UserPlus className="h-3.5 w-3.5" />
-              <span>دعوة صديق</span>
+              <span className="hidden sm:inline">دعوة صديق</span>
             </button>
           )}
           {isStageActive && (

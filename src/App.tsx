@@ -43,7 +43,9 @@ import {
   JoinInviteModal,
   ServerSettingsModal,
 } from './components/Modals';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { QuickSwitcherModal } from './components/QuickSwitcherModal';
 import { ServerRail } from './components/ServerRail';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdatePrompt } from './components/UpdatePrompt';
@@ -236,7 +238,9 @@ function MajlisApp() {
   const [members, setMembers] = useState<ServerMemberDoc[]>([]);
   const [messages, setMessages] = useState<ChannelMessageDoc[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
-  const [showMemberList, setShowMemberList] = useState(true);
+  const [showMemberList, setShowMemberList] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1280
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
 
@@ -268,6 +272,9 @@ function MajlisApp() {
   const playedSoundIdsRef = useRef<Set<string>>(new Set());
 
   const [modal, setModal] = useState<ModalState>(null);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [dmReadTs, setDmReadTs] = useState<Record<string, number>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<AppPreferences>(() => loadPreferences());
   const [inventoryGifts, setInventoryGifts] = useState<InventoryGift[]>([]);
@@ -306,6 +313,55 @@ function MajlisApp() {
   useEffect(() => {
     activeDmThreadIdRef.current = activeDmThreadId;
   }, [activeDmThreadId]);
+
+  // Load persisted DM read timestamps per user
+  useEffect(() => {
+    const curUid = profile?.uid;
+    if (!curUid) {
+      setDmReadTs({});
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`majlis_dm_read_${curUid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, number>;
+        if (parsed && typeof parsed === 'object') setDmReadTs(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [profile?.uid]);
+
+  // Mark active DM thread read whenever opened or updated
+  useEffect(() => {
+    const curUid = profile?.uid;
+    if (!curUid || activeView !== 'dm' || !activeDmThreadId) return;
+    const thread = dmThreads.find((t) => t.id === activeDmThreadId);
+    const ts = thread?.lastMessageAt?.toMillis?.() || Date.now();
+    setDmReadTs((prev) => {
+      if ((prev[activeDmThreadId] || 0) >= ts) return prev;
+      const next = { ...prev, [activeDmThreadId]: ts };
+      try {
+        window.localStorage.setItem(`majlis_dm_read_${curUid}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [profile?.uid, activeView, activeDmThreadId, dmThreads]);
+
+  const unreadThreadIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const thread of dmThreads) {
+      const lastTs = thread.lastMessageAt?.toMillis?.() || 0;
+      if (lastTs <= 0) continue;
+      const seenTs = dmReadTs[thread.id] || 0;
+      if (lastTs > seenTs && !(activeView === 'dm' && activeDmThreadId === thread.id)) {
+        set.add(thread.id);
+      }
+    }
+    return set;
+  }, [dmThreads, dmReadTs, activeView, activeDmThreadId]);
 
   const handleUpdatePrefs = useCallback((patch: Partial<AppPreferences>) => {
     setPrefs((prev) => ({ ...prev, ...patch }));
@@ -525,6 +581,20 @@ function MajlisApp() {
       }) || null
     );
   }, [callSessions, uid]);
+
+  // Live browser tab title for unread DMs and incoming calls
+  useEffect(() => {
+    if (incomingCall) {
+      document.title = '(مكالمة!) مجلس';
+    } else if (unreadThreadIds.size > 0) {
+      document.title = `(${unreadThreadIds.size}) مجلس`;
+    } else {
+      document.title = 'مجلس';
+    }
+    return () => {
+      document.title = 'مجلس';
+    };
+  }, [incomingCall, unreadThreadIds.size]);
 
   // Gentle Web Audio ringtone + desktop notification while ringing
   useEffect(() => {
@@ -1517,7 +1587,12 @@ function MajlisApp() {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setModal({ type: 'findUser' });
+        setQuickSwitcherOpen((prev) => !prev);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === '/' || e.key === '?')) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
@@ -1535,13 +1610,19 @@ function MajlisApp() {
         setModal({ type: 'profileSettings' });
         return;
       }
-      if (e.key === 'Escape' && modal && modal.type !== 'profileSettings') {
-        setModal(null);
+      if (e.key === 'Escape') {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+        } else if (quickSwitcherOpen) {
+          setQuickSwitcherOpen(false);
+        } else if (modal && modal.type !== 'profileSettings') {
+          setModal(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [profile, modal, muted, deafened, connectedVoice]);
+  }, [profile, modal, muted, deafened, connectedVoice, shortcutsOpen, quickSwitcherOpen]);
 
   const handleCreateServer = async (input: {
     name: string;
@@ -2081,11 +2162,11 @@ function MajlisApp() {
         </div>
       )}
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden md:gap-2.5 md:p-2.5 md:pt-1">
       {/* Mobile Drawer Backdrop */}
       {!theaterMode && mobileNavOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/65 backdrop-blur-[2px] md:hidden"
+          className="fixed inset-0 z-30 bg-black/65 backdrop-blur-[3px] md:hidden"
           onClick={() => setMobileNavOpen(false)}
           aria-hidden="true"
         />
@@ -2100,13 +2181,14 @@ function MajlisApp() {
                   getLanguageDir(prefs.language) === 'rtl' ? 'right-0' : 'left-0'
                 }`
               : 'hidden'
-          } md:static md:z-auto md:flex md:shadow-none`}
+          } md:static md:z-auto md:flex md:gap-2.5 md:shadow-none`}
         >
           <ServerRail
             servers={joinedServers}
             activeView={activeView}
             activeServerId={activeServerId}
             lang={prefs.language}
+            unreadDmCount={unreadThreadIds.size}
             onSelectDm={() => {
               setActiveView('dm');
               setActiveDmThreadId(null);
@@ -2177,6 +2259,11 @@ function MajlisApp() {
               onOpenFindUser={() => {
                 setMobileNavOpen(false);
                 setModal({ type: 'findUser' });
+              }}
+              unreadThreadIds={unreadThreadIds}
+              onOpenQuickSwitcher={() => {
+                setMobileNavOpen(false);
+                setQuickSwitcherOpen(true);
               }}
             />
           ) : (
@@ -2269,6 +2356,10 @@ function MajlisApp() {
           onOpenProfileSettings={() => {
             setMobileNavOpen(false);
             setModal({ type: 'profileSettings' });
+          }}
+          onOpenQuickSwitcher={() => {
+            setMobileNavOpen(false);
+            setQuickSwitcherOpen(true);
           }}
         />
           )}
@@ -2370,6 +2461,7 @@ function MajlisApp() {
             onOpenGiveCoins={() => setModal({ type: 'giveCoins', target: null })}
             onOpenCoupons={(tab) => setCouponsModal({ tab: tab || 'redeem' })}
             onOpenShop={() => setHomeSection('shop')}
+            onCallFriend={handleCallFriend}
           />
         )
       ) : !joinedLoaded ? (
@@ -2485,6 +2577,7 @@ function MajlisApp() {
           loading={messagesLoading}
           ownedItems={rewards.ownedItems}
           themeClass={equippedThemeClass}
+          enterToSend={prefs.enterToSend}
           onOpenShop={() => {
             setActiveDmThreadId(null);
             setHomeSection('shop');
@@ -2515,36 +2608,44 @@ function MajlisApp() {
           }}
         />
       ) : (
-        <div className="flex flex-1 items-center justify-center bg-[#1a1a1e] text-sm text-[#64748b]">
+        <div className="flex flex-1 items-center justify-center bg-[#1a1a1e] text-sm text-[#64748b] md:rounded-[24px] md:border md:border-white/[0.06]">
           اختر قناة من القائمة اليمنى للبدء.
         </div>
       )}
 
-      {/* 4. Far-Left Member Sidebar */}
+      {/* 4. Far-Left Member Sidebar (Static on xl+, Slide-over Drawer on Mobile/Tablet) */}
       {!theaterMode && activeView === 'server' && activeServerId && showMemberList && (
-        <MemberSidebar
-          members={members}
-          currentUserId={profile.uid}
-          myRole={myRole}
-          onStartDm={handleStartDm}
-          onChangeRole={async (targetUid, nextRole) => {
-            await updateMemberRole(activeServerId, targetUid, nextRole);
-            showToast(nextRole === 'admin' ? 'تمت ترقية العضو إلى مشرف.' : 'تم إلغاء الإشراف.');
-          }}
-          onKickMember={(targetUid) => {
-            setModal({
-              type: 'confirm',
-              title: 'إزالة عضو',
-              message: 'هل أنت متأكد من إزالة هذا العضو من السيرفر؟',
-              confirmLabel: 'إزالة',
-              danger: true,
-              onConfirm: async () => {
-                await kickMember(activeServerId, targetUid);
-                showToast('تمت إزالة العضو.');
-              },
-            });
-          }}
-        />
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-black/55 xl:hidden"
+            onClick={() => setShowMemberList(false)}
+            aria-hidden="true"
+          />
+          <MemberSidebar
+            members={members}
+            currentUserId={profile.uid}
+            myRole={myRole}
+            onStartDm={handleStartDm}
+            onCloseMobile={() => setShowMemberList(false)}
+            onChangeRole={async (targetUid, nextRole) => {
+              await updateMemberRole(activeServerId, targetUid, nextRole);
+              showToast(nextRole === 'admin' ? 'تمت ترقية العضو إلى مشرف.' : 'تم إلغاء الإشراف.');
+            }}
+            onKickMember={(targetUid) => {
+              setModal({
+                type: 'confirm',
+                title: 'إزالة عضو',
+                message: 'هل أنت متأكد من إزالة هذا العضو من السيرفر؟',
+                confirmLabel: 'إزالة',
+                danger: true,
+                onConfirm: async () => {
+                  await kickMember(activeServerId, targetUid);
+                  showToast('تمت إزالة العضو.');
+                },
+              });
+            }}
+          />
+        </>
       )}
       </div>
 
@@ -2559,6 +2660,49 @@ function MajlisApp() {
       )}
 
       {/* Modals */}
+      {quickSwitcherOpen && (
+        <QuickSwitcherModal
+          currentUserId={profile.uid}
+          servers={joinedServers}
+          channels={channels}
+          activeServerId={activeServerId}
+          threads={dmThreads}
+          onClose={() => setQuickSwitcherOpen(false)}
+          onSelectThread={(threadId) => {
+            setActiveView('dm');
+            setActiveDmThreadId(threadId);
+            setMobileNavOpen(false);
+          }}
+          onSelectServer={(srvId) => {
+            setActiveServerId(srvId);
+            setActiveView('server');
+            setMobileNavOpen(false);
+          }}
+          onSelectChannel={(ch) => {
+            setActiveView('server');
+            setActiveChannelId(ch.id);
+            setMobileNavOpen(false);
+          }}
+          onSelectHomeSection={(sec) => {
+            setActiveView('dm');
+            setActiveDmThreadId(null);
+            setHomeSection(sec);
+            setMobileNavOpen(false);
+          }}
+          onOpenDiscover={() => {
+            setActiveView('discover');
+            setMobileNavOpen(false);
+          }}
+          onOpenFindUser={() => setModal({ type: 'findUser' })}
+          onOpenSettings={() => setModal({ type: 'profileSettings' })}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+        />
+      )}
+
+      {shortcutsOpen && (
+        <KeyboardShortcutsModal onClose={() => setShortcutsOpen(false)} />
+      )}
+
       {modal?.type === 'createServer' && (
         <CreateServerModal onClose={() => setModal(null)} onCreate={handleCreateServer} />
       )}

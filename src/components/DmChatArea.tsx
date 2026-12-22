@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  Check,
   CheckCircle2,
   Coins,
+  Copy,
   Download,
   FileText,
   Gift,
@@ -26,7 +29,15 @@ import { formatFileSize, prepareAttachmentFile, PreparedAttachment } from '../li
 import { loadDmAttachmentDataUrl } from '../lib/firestoreActions';
 import { getGiftMeta, GiftKind, loadClaimedGiftCodes, parseGiftToken } from '../lib/preferences';
 import { containsExternalEmoji, stripExternalEmojis } from '../lib/shopCatalog';
-import { DmMessageDoc, DmThreadDoc, formatMessageTime, LIMITS } from '../types/chat';
+import {
+  DmMessageDoc,
+  DmThreadDoc,
+  formatDayDividerLabel,
+  formatMessageTime,
+  formatShortTime,
+  getMessageDayKey,
+  LIMITS,
+} from '../types/chat';
 import { AdminCrownBadge } from './AdminBadge';
 import { Avatar } from './Avatar';
 import { MessageContent } from './MessageContent';
@@ -228,7 +239,11 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
   const [claimedCodes, setClaimedCodes] = useState<string[]>(() => loadClaimedGiftCodes(currentUserId));
   const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const [claimingCode, setClaimingCode] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -269,7 +284,11 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
 
   useEffect(() => {
     if (!searchQuery.trim()) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const el = feedRef.current;
+      const isNearBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+      if (isNearBottom) {
+        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
     }
   }, [messages.length, thread?.id, searchQuery]);
 
@@ -278,6 +297,7 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
     setUploadError(null);
     setShowSearch(false);
     setSearchQuery('');
+    setShowScrollBottom(false);
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       cancelRecordRef.current = true;
       try {
@@ -287,7 +307,56 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
       }
     }
     stopRecordingTracks();
+    if (!thread?.id) {
+      setDraft('');
+      return;
+    }
+    try {
+      const saved = window.localStorage.getItem(`majlis_draft_dm_${thread.id}`) || '';
+      setDraft(saved);
+    } catch {
+      setDraft('');
+    }
   }, [thread?.id]);
+
+  useEffect(() => {
+    if (!thread?.id) return;
+    try {
+      const key = `majlis_draft_dm_${thread.id}`;
+      if (draft.trim()) {
+        window.localStorage.setItem(key, draft);
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [thread?.id, draft]);
+
+  useEffect(() => {
+    const ta = composerRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(ta.scrollHeight, 128)}px`;
+  }, [draft]);
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(msgId);
+      window.setTimeout(() => {
+        setCopiedId((cur) => (cur === msgId ? null : cur));
+      }, 1500);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 220);
+  };
 
   if (!thread) {
     return (
@@ -469,7 +538,7 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
 
   return (
     <div
-      className={`relative flex min-w-0 flex-1 flex-col ${themeClass}`}
+      className={`relative flex min-w-0 flex-1 flex-col overflow-hidden md:rounded-[24px] md:border md:border-white/[0.06] ${themeClass}`}
       onDragOver={(e) => {
         e.preventDefault();
         if (!dragging) setDragging(true);
@@ -642,7 +711,11 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
       )}
 
       {/* Messages */}
-      <div className="custom-scroll flex-1 overflow-y-auto px-5 py-5">
+      <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
+        className="custom-scroll relative flex-1 overflow-y-auto px-4 py-5 sm:px-5"
+      >
         <div className="mb-6 border-b border-white/[0.06] pb-5">
           <Avatar
             src={otherAvatar}
@@ -663,53 +736,102 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
             )}
           </div>
           <p className="mt-1 text-sm text-[#8b96ad]">
-            هذه بداية محادثتك الخاصة مع {otherName}. يمكنك إرسال الصور والملفات أو الاتصال به صوتياً.
+            هذه بداية محادثتك الخاصة مع {otherName}. يمكنك إرسال الصور والملفات والرسائل الصوتية أو الاتصال به صوتياً وبالفيديو.
           </p>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-0.5">
           {searchQuery.trim() && filteredMessages.length === 0 && (
             <div className="rounded-xl border border-white/[0.06] bg-[#202024] p-6 text-center text-xs text-[#949ba4]">
               لا توجد رسائل مطابقة لعبارة «{searchQuery.trim()}».
             </div>
           )}
-          {filteredMessages.map((msg) => {
+          {filteredMessages.map((msg, idx) => {
+            const prev = idx > 0 ? filteredMessages[idx - 1] : null;
+            const prevTime = prev?.createdAt?.toMillis?.() || 0;
+            const curTime = msg.createdAt?.toMillis?.() || 0;
+            const dayKey = getMessageDayKey(msg.createdAt);
+            const prevDayKey = prev ? getMessageDayKey(prev.createdAt) : '';
+            const showDayDivider = Boolean(dayKey && dayKey !== prevDayKey);
             const gift = msg.content ? parseGiftToken(msg.content) : null;
             const giftMeta = gift ? getGiftMeta(gift.kind) : null;
+            const isGrouped =
+              !showDayDivider &&
+              !gift &&
+              Boolean(prev) &&
+              prev?.authorId === msg.authorId &&
+              curTime > 0 &&
+              prevTime > 0 &&
+              curTime - prevTime < 5 * 60 * 1000;
             const isGiftMine = msg.authorId === currentUserId;
             const isGiftClaimed = gift ? claimedCodes.includes(gift.code) : false;
             const isAuthorAdmin = Boolean(siteAdminUid && msg.authorId === siteAdminUid);
 
             return (
-            <div
-              key={msg.id}
-              className="chat-msg-row animate-message-in flex items-start gap-3 rounded-xl px-2 py-1 hover:bg-[#242429]/60"
-            >
-              <Avatar
-                src={msg.authorAvatar}
-                name={msg.authorName}
-                size="md"
-                className="mt-0.5"
-                isAdmin={isAuthorAdmin}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`text-[14px] font-semibold ${
-                      isAuthorAdmin ? 'text-amber-200' : 'text-[#f1f5f9]'
-                    }`}
-                  >
-                    {msg.authorName}
+            <React.Fragment key={msg.id}>
+              {showDayDivider && (
+                <div className="my-4 flex items-center gap-3 px-2" role="separator">
+                  <div className="h-px flex-1 bg-white/[0.08]" />
+                  <span className="shrink-0 text-[11px] font-semibold text-[#8b96ad]">
+                    {formatDayDividerLabel(msg.createdAt)}
                   </span>
-                  {isAuthorAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
-                  <span className="font-mono text-[11px] tabular-nums text-[#64748b]">
-                    {formatMessageTime(msg.createdAt)}
-                  </span>
+                  <div className="h-px flex-1 bg-white/[0.08]" />
                 </div>
-
-                {msg.content && (
-                  <MessageContent text={msg.content} />
+              )}
+              <div
+                className={`chat-msg-row group animate-message-in relative flex items-start gap-3 rounded-2xl px-2.5 py-1 transition-colors hover:bg-[#242429]/60 ${
+                  isGrouped ? 'pt-0.5' : 'mt-2.5 pt-1.5'
+                }`}
+              >
+                {msg.content && !gift && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyMessage(msg.id, msg.content)}
+                    title="نسخ النص"
+                    aria-label="نسخ النص"
+                    className="pointer-events-none absolute -top-3 left-3 z-10 flex h-7 w-7 items-center justify-center rounded-xl border border-white/[0.08] bg-[#202024] text-[#94a3b8] opacity-0 shadow-lg transition-opacity hover:bg-[#2c2c34] hover:text-white group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                  >
+                    {copiedId === msg.id ? (
+                      <Check className="h-3.5 w-3.5 text-[#23a55a]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
                 )}
+
+                {isGrouped ? (
+                  <span className="w-10 shrink-0 pt-0.5 text-center font-mono text-[10px] tabular-nums text-[#64748b] opacity-0 transition-opacity group-hover:opacity-100">
+                    {formatShortTime(msg.createdAt)}
+                  </span>
+                ) : (
+                  <Avatar
+                    src={msg.authorAvatar}
+                    name={msg.authorName}
+                    size="md"
+                    className="mt-0.5"
+                    isAdmin={isAuthorAdmin}
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  {!isGrouped && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`text-[14px] font-semibold ${
+                          isAuthorAdmin ? 'text-amber-200' : 'text-[#f1f5f9]'
+                        }`}
+                      >
+                        {msg.authorName}
+                      </span>
+                      {isAuthorAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
+                      <span className="font-mono text-[11px] tabular-nums text-[#64748b]">
+                        {formatMessageTime(msg.createdAt)}
+                      </span>
+                    </div>
+                  )}
+
+                  {msg.content && (
+                    <MessageContent text={msg.content} />
+                  )}
 
                 {gift && giftMeta && (
                   <div className="mt-2 flex max-w-sm items-center justify-between gap-3 rounded-2xl border border-[#a855f7]/35 bg-gradient-to-l from-[#3b1d5a]/80 to-[#202024] p-3.5 shadow-lg">
@@ -803,14 +925,28 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
                 )}
               </div>
             </div>
+            </React.Fragment>
             );
           })}
           <div ref={bottomRef} />
         </div>
       </div>
 
+      {/* Scroll to Latest Button */}
+      {showScrollBottom && (
+        <button
+          type="button"
+          onClick={() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' })}
+          aria-label="الانتقال إلى آخر الرسائل"
+          className="absolute bottom-24 left-6 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#202024]/95 px-3 py-1.5 text-xs font-semibold text-[#f1f5f9] shadow-xl backdrop-blur-xs transition-transform hover:scale-105 hover:bg-[#5865f2]"
+        >
+          <ArrowDown className="h-3.5 w-3.5" />
+          <span>أحدث الرسائل</span>
+        </button>
+      )}
+
       {/* Composer */}
-      <div className="relative shrink-0 px-5 pt-1 pb-5">
+      <div className="relative shrink-0 px-4 pt-1 pb-4 sm:px-5 sm:pb-5">
         {showEmojiPicker && (
           <ShopEmojiPicker
             ownedItems={ownedItems}
@@ -901,7 +1037,7 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
         ) : (
         <form
           onSubmit={handleSubmit}
-          className="flex items-end gap-2 rounded-2xl border border-white/[0.08] bg-[#222226] px-3 py-2 transition-colors focus-within:border-[#5865f2]/50"
+          className="flex items-end gap-2 rounded-[24px] border border-white/[0.08] bg-[#222226] px-3.5 py-2.5 transition-colors focus-within:border-[#5865f2]/50"
         >
           <div className="flex shrink-0 items-center gap-1 pb-0.5">
             <button
@@ -944,6 +1080,7 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
           </div>
 
           <textarea
+            ref={composerRef}
             value={draft}
             onChange={(e) => {
               const val = e.target.value;
@@ -970,6 +1107,16 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
             }}
             className="chat-msg-text max-h-32 flex-1 resize-none bg-transparent py-1.5 leading-relaxed text-[#f1f5f9] placeholder-[#64748b] outline-none"
           />
+
+          {draft.length > LIMITS.messageContentMax * 0.8 && (
+            <span
+              className={`mb-2 shrink-0 font-mono text-[10px] tabular-nums ${
+                draft.length >= LIMITS.messageContentMax ? 'text-red-400' : 'text-[#8b96ad]'
+              }`}
+            >
+              {LIMITS.messageContentMax - draft.length}
+            </span>
+          )}
 
           <button
             type="submit"

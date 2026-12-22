@@ -9,6 +9,7 @@ import {
   PhoneOff,
   Plus,
   Radio,
+  Search,
   Settings,
   Trash2,
   UserPlus,
@@ -50,6 +51,7 @@ interface ChannelSidebarProps {
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onOpenProfileSettings: () => void;
+  onOpenQuickSwitcher?: () => void;
 }
 
 export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
@@ -75,6 +77,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   onToggleMute,
   onToggleDeafen,
   onOpenProfileSettings,
+  onOpenQuickSwitcher,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({});
@@ -107,7 +110,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
   return (
     <aside
       aria-label="قنوات السيرفر"
-      className="flex h-full w-[248px] max-w-[calc(100vw-72px)] shrink-0 flex-col border-l border-white/[0.06] bg-[#121214]"
+      className="flex h-full w-[248px] max-w-[calc(100vw-72px)] shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[#121214] md:rounded-[24px] md:border md:border-white/[0.06]"
     >
       {/* Server Header */}
       <div className="relative flex h-14 shrink-0 items-center justify-between border-b border-white/[0.06] px-4">
@@ -130,7 +133,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
               onClick={() => setMenuOpen(false)}
               aria-hidden="true"
             />
-            <div className="absolute top-14 right-2.5 left-2.5 z-30 rounded-xl border border-white/[0.08] bg-[#202024] p-1.5 shadow-2xl">
+            <div className="absolute top-14 right-2.5 left-2.5 z-30 rounded-2xl border border-white/[0.08] bg-[#202024] p-2 shadow-2xl">
               <button
                 onClick={() => {
                   setMenuOpen(false);
@@ -210,6 +213,25 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
         )}
       </div>
 
+      {/* Quick Switcher Search Button */}
+      {onOpenQuickSwitcher && (
+        <div className="shrink-0 px-2.5 pt-2.5">
+          <button
+            type="button"
+            onClick={onOpenQuickSwitcher}
+            className="flex h-8.5 w-full items-center justify-between gap-2 rounded-2xl bg-[#1d1d22] px-3 text-xs text-[#8b96ad] transition-colors hover:bg-[#26262d] hover:text-white"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">تنقل سريع...</span>
+            </span>
+            <kbd className="hidden shrink-0 rounded-lg bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-[#94a3b8] sm:inline">
+              Ctrl+K
+            </kbd>
+          </button>
+        </div>
+      )}
+
       {/* Channels List */}
       <div className="custom-scroll flex-1 overflow-y-auto px-2.5 py-3.5">
         {grouped.length === 0 ? (
@@ -269,7 +291,7 @@ export const ChannelSidebar: React.FC<ChannelSidebarProps> = ({
                             <div className="group flex items-center gap-0.5">
                               <button
                                 onClick={() => onSelectChannel(ch)}
-                                className={`flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-right text-[14px] transition-all focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
+                                className={`flex min-w-0 flex-1 items-center gap-2 rounded-2xl px-3 py-2 text-right text-[14px] transition-all focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
                                   isSelected
                                     ? 'bg-[#5865f2]/[0.16] font-semibold text-white ring-1 ring-[#5865f2]/30'
                                     : 'text-[#8b96ad] hover:bg-[#242429] hover:text-[#e2e8f0]'

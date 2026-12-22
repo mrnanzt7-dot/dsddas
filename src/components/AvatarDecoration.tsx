@@ -375,6 +375,164 @@ export const AvatarDecorationOverlay: React.FC<AvatarDecorationOverlayProps> = (
     );
   }
 
+  if (decorationId === 'deco_sakura' || decorationId === 'bundle_sakura') {
+    const isIvory = variant === 'ivory';
+    const petal = isIvory ? '#f8fafc' : '#f9a8d4';
+    const accent = isIvory ? '#fbcfe8' : '#ec4899';
+    const core = isIvory ? '#f472b6' : '#fef08a';
+    return (
+      <svg viewBox="0 0 120 120" className={baseCls} aria-hidden="true">
+        <circle cx="60" cy="60" r="41" fill="none" stroke="#831843" strokeWidth="3.5" opacity="0.55" />
+        {/* Branch arcs */}
+        <path d="M18 68c2-24 18-42 40-47" fill="none" stroke="#5b3428" strokeWidth="4" strokeLinecap="round" />
+        <path d="M100 54c-4 24-19 41-42 46" fill="none" stroke="#5b3428" strokeWidth="3.2" strokeLinecap="round" />
+        {/* Sakura blossoms */}
+        {[
+          { x: 26, y: 36, s: 1 },
+          { x: 42, y: 21, s: 0.85 },
+          { x: 88, y: 26, s: 0.72 },
+          { x: 95, y: 74, s: 0.95 },
+          { x: 76, y: 94, s: 0.82 },
+          { x: 22, y: 76, s: 0.72 },
+        ].map((f, i) => (
+          <g key={i} transform={`translate(${f.x} ${f.y}) scale(${f.s})`}>
+            <circle cx="0" cy="-6" r="4.5" fill={petal} stroke={accent} strokeWidth="0.9" />
+            <circle cx="5.7" cy="-1.8" r="4.5" fill={petal} stroke={accent} strokeWidth="0.9" />
+            <circle cx="3.5" cy="4.8" r="4.5" fill={petal} stroke={accent} strokeWidth="0.9" />
+            <circle cx="-3.5" cy="4.8" r="4.5" fill={petal} stroke={accent} strokeWidth="0.9" />
+            <circle cx="-5.7" cy="-1.8" r="4.5" fill={petal} stroke={accent} strokeWidth="0.9" />
+            <circle cx="0" cy="0" r="2.6" fill={core} />
+          </g>
+        ))}
+        {/* Floating petals */}
+        <ellipse cx="64" cy="14" rx="4" ry="2.2" transform="rotate(-24 64 14)" fill={petal} opacity="0.9" />
+        <ellipse cx="105" cy="48" rx="3.8" ry="2" transform="rotate(35 105 48)" fill={petal} opacity="0.85" />
+        <ellipse cx="44" cy="102" rx="4.2" ry="2.1" transform="rotate(18 44 102)" fill={petal} opacity="0.8" />
+      </svg>
+    );
+  }
+
+  if (decorationId === 'deco_dragon' || decorationId === 'bundle_dragon') {
+    const isGold = variant === 'gold';
+    const flame1 = isGold ? '#f59e0b' : '#ef4444';
+    const flame2 = isGold ? '#fde047' : '#fb923c';
+    const horn = isGold ? '#fef3c7' : '#f1f5f9';
+    const hornDark = isGold ? '#b45309' : '#7f1d1d';
+    return (
+      <svg viewBox="0 0 120 120" className={baseCls} aria-hidden="true">
+        <defs>
+          <radialGradient id={`dragonGlow_${isGold ? 'g' : 'r'}`} cx="50%" cy="50%" r="50%">
+            <stop offset="56%" stopColor={flame1} stopOpacity="0" />
+            <stop offset="74%" stopColor={flame1} stopOpacity="0.92" />
+            <stop offset="100%" stopColor={flame2} stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <circle cx="60" cy="60" r="46" fill={`url(#dragonGlow_${isGold ? 'g' : 'r'})`} />
+        <circle cx="60" cy="60" r="39" fill="none" stroke={flame2} strokeWidth="2.8" strokeDasharray="12 5" />
+        {/* Dragon Horns */}
+        <path d="M27 42C14 34 10 20 16 10c4 8 10 14 22 18l-4 14z" fill={horn} stroke={hornDark} strokeWidth="2" strokeLinejoin="round" />
+        <path d="M93 42c13-8 17-22 11-32-4 8-10 14-22 18l4 14z" fill={horn} stroke={hornDark} strokeWidth="2" strokeLinejoin="round" />
+        {/* Flame tongues at bottom */}
+        <path d="M30 88c6 12 18 18 30 18s24-6 30-18c-8 6-14 7-18 2-4 7-10 9-12 4-2 5-8 3-12-4-4 5-10 4-18-2z" fill={flame1} stroke={flame2} strokeWidth="1.5" strokeLinejoin="round" />
+        <circle cx="60" cy="19" r="3.2" fill={flame2} />
+      </svg>
+    );
+  }
+
+  if (decorationId === 'deco_galaxy' || decorationId === 'bundle_galaxy') {
+    return (
+      <svg viewBox="0 0 120 120" className={baseCls} aria-hidden="true">
+        <defs>
+          <radialGradient id="galaxyRing" cx="50%" cy="50%" r="50%">
+            <stop offset="56%" stopColor="#6366f1" stopOpacity="0" />
+            <stop offset="72%" stopColor="#6366f1" stopOpacity="0.88" />
+            <stop offset="86%" stopColor="#38bdf8" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="#312e81" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <circle cx="60" cy="60" r="46" fill="url(#galaxyRing)" />
+        {/* Orbit ellipses */}
+        <ellipse cx="60" cy="60" rx="49" ry="18" transform="rotate(-22 60 60)" fill="none" stroke="#93c5fd" strokeWidth="2" opacity="0.8" />
+        <circle cx="60" cy="60" r="40" fill="none" stroke="#818cf8" strokeWidth="1.8" strokeDasharray="6 6" />
+        {/* Ringed Saturn planet */}
+        <g transform="translate(94 31) rotate(-18)">
+          <circle r="7.5" fill="#818cf8" stroke="#e0e7ff" strokeWidth="1.2" />
+          <ellipse rx="13" ry="3.5" fill="none" stroke="#fde047" strokeWidth="1.8" />
+        </g>
+        {/* Small crescent/moon */}
+        <circle cx="25" cy="84" r="5.5" fill="#38bdf8" stroke="#e0f2fe" strokeWidth="1.2" />
+        {/* Twinkling stars */}
+        <path d="M22 28l1.6 3.6 3.6 1.6-3.6 1.6L22 40.4l-1.6-3.6-3.6-1.6 3.6-1.6z" fill="#f8fafc" />
+        <path d="M84 92l1.2 2.8 2.8 1.2-2.8 1.2-1.2 2.8-1.2-2.8-2.8-1.2 2.8-1.2z" fill="#fde047" />
+        <circle cx="58" cy="14" r="2" fill="#e0f2fe" />
+      </svg>
+    );
+  }
+
+  if (decorationId === 'deco_angel') {
+    return (
+      <svg viewBox="0 0 120 120" className={baseCls} aria-hidden="true">
+        {/* Soft wings */}
+        <path d="M24 54C10 42 8 28 20 22c4 10 10 16 18 18-8 6-10 10-14 14z" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M24 68C10 62 8 50 18 46c4 8 8 12 14 14-6 4-8 6-8 8z" fill="#e2e8f0" stroke="#cbd5e1" strokeWidth="1.4" strokeLinejoin="round" />
+        <path d="M96 54c14-12 16-26 4-32-4 10-10 16-18 18 8 6 10 10 14 14z" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.6" strokeLinejoin="round" />
+        <path d="M96 68c14-6 16-18 6-22-4 8-8 12-14 14 6 4 8 6 8 8z" fill="#e2e8f0" stroke="#cbd5e1" strokeWidth="1.4" strokeLinejoin="round" />
+        {/* Golden Halo */}
+        <ellipse cx="60" cy="15" rx="22" ry="6" fill="none" stroke="#fde047" strokeWidth="3.2" />
+        <ellipse cx="60" cy="15" rx="22" ry="6" fill="none" stroke="#fef9c3" strokeWidth="1.2" opacity="0.9" />
+        {/* Soft sparkles */}
+        <circle cx="34" cy="96" r="2" fill="#fef08a" />
+        <circle cx="86" cy="96" r="2" fill="#fef08a" />
+      </svg>
+    );
+  }
+
+  if (decorationId === 'deco_headphones') {
+    const isViolet = variant === 'violet';
+    const glow = isViolet ? '#a855f7' : '#38bdf8';
+    const glowLight = isViolet ? '#e9d5ff' : '#bae6fd';
+    return (
+      <svg viewBox="0 0 120 120" className={baseCls} aria-hidden="true">
+        {/* Headband */}
+        <path d="M22 58a38 38 0 0 1 76 0" fill="none" stroke="#1e293b" strokeWidth="9" strokeLinecap="round" />
+        <path d="M24 57a36 36 0 0 1 72 0" fill="none" stroke={glow} strokeWidth="3" strokeLinecap="round" />
+        {/* Left earcup */}
+        <g transform="translate(19 62)">
+          <rect x="-9" y="-15" width="16" height="30" rx="7" fill="#0f172a" stroke="#475569" strokeWidth="2" />
+          <rect x="-4" y="-9" width="6" height="18" rx="3" fill={glow} />
+          <circle cx="-1" cy="0" r="2" fill={glowLight} />
+        </g>
+        {/* Right earcup */}
+        <g transform="translate(101 62)">
+          <rect x="-7" y="-15" width="16" height="30" rx="7" fill="#0f172a" stroke="#475569" strokeWidth="2" />
+          <rect x="-2" y="-9" width="6" height="18" rx="3" fill={glow} />
+          <circle cx="1" cy="0" r="2" fill={glowLight} />
+        </g>
+        {/* Boom Mic */}
+        <path d="M21 75c4 16 14 21 26 21" fill="none" stroke="#334155" strokeWidth="3.5" strokeLinecap="round" />
+        <rect x="44" y="93" width="9" height="6" rx="3" fill="#0f172a" stroke={glow} strokeWidth="1.5" />
+      </svg>
+    );
+  }
+
+  if (decorationId === 'deco_panda') {
+    return (
+      <svg viewBox="0 0 120 120" className={baseCls} aria-hidden="true">
+        {/* Round dark panda ears */}
+        <circle cx="30" cy="28" r="11" fill="#18181b" stroke="#f8fafc" strokeWidth="2.5" />
+        <circle cx="30" cy="29" r="5" fill="#3f3f46" />
+        <circle cx="90" cy="28" r="11" fill="#18181b" stroke="#f8fafc" strokeWidth="2.5" />
+        <circle cx="90" cy="29" r="5" fill="#3f3f46" />
+        {/* Soft white ring */}
+        <circle cx="60" cy="60" r="40" fill="none" stroke="#f1f5f9" strokeWidth="3.2" />
+        {/* Bamboo branch bottom-left */}
+        <path d="M28 91c12 10 34 12 46 6" fill="none" stroke="#16a34a" strokeWidth="4" strokeLinecap="round" />
+        <path d="M40 96l-8-8M40 96l-2-10" fill="none" stroke="#4ade80" strokeWidth="3" strokeLinecap="round" />
+        <path d="M62 98l6-9M62 98l12-4" fill="none" stroke="#22c55e" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
   return null;
 };
 
@@ -510,6 +668,66 @@ export const BundleShowcasePreview: React.FC<{ bundleId: string }> = ({ bundleId
             م
           </div>
           <AvatarDecorationOverlay decorationId="deco_snow_leopard" />
+        </div>
+      </div>
+    );
+  }
+
+  if (bundleId === 'bundle_sakura') {
+    return (
+      <div className="relative h-full w-full overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(244,114,182,0.34),transparent_55%),radial-gradient(circle_at_80%_75%,rgba(236,72,153,0.22),transparent_55%)]" />
+        <div className="absolute top-3 left-3 h-28 w-20 -rotate-6 rounded-xl border border-[#f9a8d4]/45 bg-gradient-to-b from-[#4c1434] to-[#1a0d16] p-2 shadow-xl">
+          <div className="mx-auto mt-3 h-9 w-9 rounded-full border-2 border-[#f472b6]/80 bg-[#ec4899]/20" />
+          <div className="mx-1 mt-3 h-1.5 rounded bg-[#f9a8d4]/45" />
+          <div className="mx-1 mt-1.5 h-1.5 w-8 rounded bg-white/15" />
+        </div>
+        <div className="absolute right-3 bottom-3 h-8 w-36 rotate-[-3deg] rounded-lg border border-[#f9a8d4]/45 bg-gradient-to-l from-[#831843] via-[#be185d]/75 to-[#26101e] shadow-lg" />
+        <div className="absolute top-1/2 right-8 h-16 w-16 -translate-y-1/2 rounded-full bg-[#3f4147] shadow-2xl">
+          <div className="flex h-full w-full items-center justify-center rounded-full text-sm font-bold text-[#fbcfe8]">
+            م
+          </div>
+          <AvatarDecorationOverlay decorationId="deco_sakura" />
+        </div>
+      </div>
+    );
+  }
+
+  if (bundleId === 'bundle_dragon') {
+    return (
+      <div className="relative h-full w-full overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(239,68,68,0.36),transparent_55%),radial-gradient(circle_at_80%_70%,rgba(249,115,22,0.24),transparent_55%)]" />
+        <div className="absolute top-3 left-3 h-28 w-20 -rotate-6 rounded-xl border border-[#ef4444]/50 bg-gradient-to-b from-[#450a0a] to-[#140a0b] p-2 shadow-xl">
+          <div className="mx-auto mt-3 h-9 w-9 rounded-full border-2 border-[#fb923c]/80 bg-[#ef4444]/20" />
+          <div className="mx-1 mt-3 h-1.5 rounded bg-[#f87171]/45" />
+          <div className="mx-1 mt-1.5 h-1.5 w-8 rounded bg-white/15" />
+        </div>
+        <div className="absolute right-3 bottom-3 h-8 w-36 rotate-[3deg] rounded-lg border border-[#fb923c]/45 bg-gradient-to-l from-[#991b1b] via-[#b91c1c]/80 to-[#1c0a0b] shadow-lg" />
+        <div className="absolute top-1/2 right-8 h-16 w-16 -translate-y-1/2 rounded-full bg-[#3f4147] shadow-2xl">
+          <div className="flex h-full w-full items-center justify-center rounded-full text-sm font-bold text-[#fecaca]">
+            م
+          </div>
+          <AvatarDecorationOverlay decorationId="deco_dragon" />
+        </div>
+      </div>
+    );
+  }
+
+  if (bundleId === 'bundle_galaxy') {
+    return (
+      <div className="relative h-full w-full overflow-hidden">
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_30%,rgba(99,102,241,0.38),transparent_55%),radial-gradient(circle_at_80%_70%,rgba(56,189,248,0.25),transparent_55%)]" />
+        <div className="absolute top-3 left-3 h-28 w-20 -rotate-6 rounded-xl border border-[#818cf8]/50 bg-gradient-to-b from-[#1e1b4b] to-[#0a0c1a] p-2 shadow-xl">
+          <div className="mx-auto mt-3 h-9 w-9 rounded-full border-2 border-[#38bdf8]/80 bg-[#6366f1]/25" />
+          <div className="mx-1 mt-3 h-1.5 rounded bg-[#93c5fd]/45" />
+          <div className="mx-1 mt-1.5 h-1.5 w-8 rounded bg-white/15" />
+        </div>
+        <div className="absolute right-3 bottom-3 h-8 w-36 rotate-[-2deg] rounded-lg border border-[#93c5fd]/40 bg-gradient-to-l from-[#1e1b4b] via-[#312e81]/85 to-[#090d21] shadow-lg" />
+        <div className="absolute top-1/2 right-8 h-16 w-16 -translate-y-1/2 rounded-full bg-[#3f4147] shadow-2xl">
+          <div className="flex h-full w-full items-center justify-center rounded-full text-sm font-bold text-[#e0e7ff]">
+            م
+          </div>
+          <AvatarDecorationOverlay decorationId="deco_galaxy" />
         </div>
       </div>
     );

@@ -14,6 +14,7 @@ interface ServerRailProps {
   onOpenCreateServer: () => void;
   onOpenDiscover: () => void;
   onOpenJoinInvite: () => void;
+  unreadDmCount?: number;
 }
 
 const MajlisHomeGlyph: React.FC<{ className?: string }> = ({ className = 'h-6 w-6' }) => (
@@ -32,6 +33,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   onOpenCreateServer,
   onOpenDiscover,
   onOpenJoinInvite,
+  unreadDmCount = 0,
 }) => {
   const isRtl = lang === 'ar';
   const indicatorPos = isRtl ? 'right-0 rounded-l-full' : 'left-0 rounded-r-full';
@@ -40,7 +42,7 @@ export const ServerRail: React.FC<ServerRailProps> = ({
   return (
     <nav
       aria-label="قائمة المساحات"
-      className="flex h-full w-[72px] shrink-0 flex-col items-center gap-2 bg-[var(--bg-rail)] py-2.5"
+      className="flex h-full w-[72px] shrink-0 flex-col items-center gap-2 bg-[var(--bg-sidebar)] py-3 md:rounded-[24px] md:border md:border-white/[0.06]"
     >
       {/* Discord-style Blurple Home Button */}
       <div className="group relative flex w-full items-center justify-center">
@@ -56,16 +58,24 @@ export const ServerRail: React.FC<ServerRailProps> = ({
           onClick={onSelectDm}
           title={tr(lang, 'friends')}
           aria-label={tr(lang, 'friends')}
-          className={`flex h-12 w-12 items-center justify-center transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5865f2] ${
+          className={`relative flex h-12 w-12 items-center justify-center transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5865f2] ${
             activeView === 'dm'
-              ? 'rounded-[16px] bg-[#5865f2] text-white shadow-md shadow-[#5865f2]/25'
-              : 'rounded-[24px] bg-[var(--bg-input)] text-[var(--text-body)] hover:rounded-[16px] hover:bg-[#5865f2] hover:text-white'
+              ? 'rounded-[18px] bg-[#5865f2] text-white shadow-md shadow-[#5865f2]/25'
+              : 'rounded-[24px] bg-[var(--bg-input)] text-[var(--text-body)] hover:rounded-[18px] hover:bg-[#5865f2] hover:text-white'
           }`}
         >
           <MajlisHomeGlyph className="h-6 w-6" />
+          {unreadDmCount > 0 && (
+            <span
+              aria-label={`${unreadDmCount} محادثات غير مقروءة`}
+              className="absolute -bottom-0.5 left-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#da373c] px-1 font-mono text-[10px] font-bold text-white ring-[3px] ring-[var(--bg-sidebar)] tabular-nums"
+            >
+              {unreadDmCount > 99 ? '99+' : unreadDmCount}
+            </span>
+          )}
         </button>
         <span
-          className={`pointer-events-none absolute ${tooltipPos} z-40 hidden whitespace-nowrap rounded-lg border border-white/[0.08] bg-[#111214] px-2.5 py-1.5 text-xs font-bold text-white shadow-xl group-hover:block`}
+          className={`pointer-events-none absolute ${tooltipPos} z-40 hidden whitespace-nowrap rounded-xl border border-white/[0.08] bg-[#111214] px-3 py-1.5 text-xs font-bold text-white shadow-xl group-hover:block`}
         >
           {tr(lang, 'friends')}
         </span>

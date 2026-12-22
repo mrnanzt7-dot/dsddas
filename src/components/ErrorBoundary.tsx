@@ -47,13 +47,23 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
             <h2 className="font-display text-xl font-bold text-white">تعذّر إكمال العرض</h2>
             <p className="mt-2 text-sm leading-relaxed text-[#9aa3b5]">{friendlyMessage}</p>
-            <button
-              onClick={() => window.location.reload()}
-              className="mt-6 inline-flex items-center justify-center gap-2 rounded-lg bg-[#5865f2] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#4752c4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5865f2]"
-            >
-              <RotateCw className="h-4 w-4" />
-              <span>إعادة التحميل</span>
-            </button>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, errorText: '' })}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/[0.06] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/[0.12]"
+              >
+                <span>المحاولة مجدداً</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#5865f2] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#4752c4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5865f2]"
+              >
+                <RotateCw className="h-4 w-4" />
+                <span>إعادة التحميل</span>
+              </button>
+            </div>
           </div>
         </div>
       );

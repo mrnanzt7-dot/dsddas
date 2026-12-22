@@ -315,6 +315,29 @@ export function formatShortTime(ts?: Timestamp | null): string {
   });
 }
 
+export function getMessageDayKey(ts?: Timestamp | null): string {
+  if (!ts || typeof ts.toDate !== 'function') return '';
+  const d = ts.toDate();
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+export function formatDayDividerLabel(ts?: Timestamp | null): string {
+  if (!ts || typeof ts.toDate !== 'function') return '';
+  const date = ts.toDate();
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfDate) / (24 * 60 * 60 * 1000));
+  if (diffDays === 0) return 'اليوم';
+  if (diffDays === 1) return 'أمس';
+  return date.toLocaleDateString('ar-SA', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+}
+
 export function getDmThreadId(uidA: string, uidB: string): string {
   return [uidA, uidB].sort().join('__');
 }

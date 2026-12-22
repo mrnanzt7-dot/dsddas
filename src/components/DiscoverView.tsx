@@ -458,9 +458,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     CATEGORY_TABS.find((c) => c.id === category)?.label || 'الرئيسية';
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
+    <div className="flex min-h-0 flex-1 overflow-hidden md:gap-2.5">
       {/* Secondary Discover Sidebar (Desktop) */}
-      <aside className="hidden h-full w-[240px] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-sidebar)] md:flex">
+      <aside className="hidden h-full w-[240px] shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[var(--bg-sidebar)] md:flex md:rounded-[24px] md:border md:border-white/[0.06]">
         <div className="px-4 pt-4 pb-3">
           <h1 className="font-display text-xl font-bold text-white">استكشاف</h1>
         </div>
@@ -518,7 +518,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       </aside>
 
       {/* Main Discover Canvas */}
-      <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#18191e]">
+      <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#18191e] md:rounded-[24px] md:border md:border-white/[0.06]">
         {/* Mobile Section Switcher (Servers / Apps / Create) */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#14151a] px-3 py-2 md:hidden">
           <div className="flex items-center gap-1.5">

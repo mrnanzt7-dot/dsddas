@@ -35,15 +35,15 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
   const { siteAdminLabel } = useSiteAdmin();
 
   return (
-    <div className="shrink-0 p-2 pt-1">
+    <div className="shrink-0 p-2.5 pt-1">
       <div
-        className={`relative flex h-[56px] items-center justify-between gap-1 rounded-xl border px-2 shadow-lg ${
+        className={`relative flex h-[58px] items-center justify-between gap-1 rounded-[20px] border px-2 shadow-lg ${
           isAdmin ? 'border-amber-400/40' : 'border-white/[0.06]'
         } ${nameplateBgClass || 'bg-[var(--bg-control)]'}`}
       >
         <button
           onClick={onOpenProfileSettings}
-          className="relative z-10 flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1 text-right transition-colors hover:bg-black/25 focus-visible:outline-2 focus-visible:outline-[#5865f2]"
+          className="relative z-10 flex min-w-0 flex-1 items-center gap-2 rounded-2xl p-1.5 text-right transition-colors hover:bg-black/25 focus-visible:outline-2 focus-visible:outline-[#5865f2]"
           title={tr(lang, 'settings')}
         >
           <Avatar
@@ -73,12 +73,12 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
           </div>
         </button>
 
-        <div className="relative z-10 flex shrink-0 items-center gap-0.5 rounded-lg bg-black/25 p-0.5 backdrop-blur-xs">
+        <div className="relative z-10 flex shrink-0 items-center gap-0.5 rounded-2xl bg-black/25 p-1 backdrop-blur-xs">
           <button
             onClick={onToggleMute}
             title={muted || deafened ? tr(lang, 'unmute') : tr(lang, 'mute')}
             aria-label={muted || deafened ? tr(lang, 'unmute') : tr(lang, 'mute')}
-            className={`flex h-8 items-center justify-center gap-0.5 rounded-lg px-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
+            className={`flex h-8 items-center justify-center gap-0.5 rounded-xl px-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
               muted || deafened
                 ? 'bg-[#da373c]/20 text-[#f23f43] hover:bg-[#da373c]/30'
                 : 'text-[#b5bac1] hover:bg-white/[0.08] hover:text-white'
@@ -92,7 +92,7 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
             onClick={onToggleDeafen}
             title={deafened ? tr(lang, 'undeafen') : tr(lang, 'deafen')}
             aria-label={deafened ? tr(lang, 'undeafen') : tr(lang, 'deafen')}
-            className={`flex h-8 items-center justify-center gap-0.5 rounded-lg px-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
+            className={`flex h-8 items-center justify-center gap-0.5 rounded-xl px-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
               deafened
                 ? 'bg-[#da373c]/20 text-[#f23f43] hover:bg-[#da373c]/30'
                 : 'text-[#b5bac1] hover:bg-white/[0.08] hover:text-white'
@@ -106,7 +106,7 @@ export const UserControlBar: React.FC<UserControlBarProps> = ({
             onClick={onOpenProfileSettings}
             title={tr(lang, 'settings')}
             aria-label={tr(lang, 'settings')}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#b5bac1] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-[#5865f2]"
+            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#b5bac1] transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-[#5865f2]"
           >
             <Settings className="h-4 w-4" />
           </button>

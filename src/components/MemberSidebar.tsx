@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Crown, MessageCircle, Shield, UserMinus } from 'lucide-react';
+import { Check, Copy, Crown, MessageCircle, Search, Shield, UserMinus, X } from 'lucide-react';
 import { useSiteAdmin } from '../lib/adminContext';
 import {
   getEffectiveStatus,
@@ -18,6 +18,7 @@ interface MemberSidebarProps {
   onStartDm: (member: ServerMemberDoc) => void;
   onChangeRole: (memberUid: string, nextRole: 'admin' | 'member') => void;
   onKickMember: (memberUid: string) => void;
+  onCloseMobile?: () => void;
 }
 
 export const MemberSidebar: React.FC<MemberSidebarProps> = ({
@@ -27,8 +28,11 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
   onStartDm,
   onChangeRole,
   onKickMember,
+  onCloseMobile,
 }) => {
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [copiedUid, setCopiedUid] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const isOwner = myRole === 'owner';
@@ -38,22 +42,98 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
+  const filteredMembers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter(
+      (m) =>
+        m.displayName.toLowerCase().includes(q) ||
+        m.username.toLowerCase().includes(q) ||
+        (m.customStatus || '').toLowerCase().includes(q)
+    );
+  }, [members, searchQuery]);
+
+  const onlineCount = useMemo(
+    () =>
+      members.filter((m) =>
+        m.uid === currentUserId
+          ? true
+          : getEffectiveStatus(m.status, m.updatedAt, nowMs) === 'online'
+      ).length,
+    [members, currentUserId, nowMs]
+  );
+
   const groups = useMemo(() => {
-    const owners = members.filter((m) => m.role === 'owner');
-    const admins = members.filter((m) => m.role === 'admin');
-    const regulars = members.filter((m) => m.role === 'member');
+    const owners = filteredMembers.filter((m) => m.role === 'owner');
+    const admins = filteredMembers.filter((m) => m.role === 'admin');
+    const regulars = filteredMembers.filter((m) => m.role === 'member');
     return [
       { key: 'owner', label: 'المالك', list: owners },
       { key: 'admin', label: 'المشرفون', list: admins },
       { key: 'member', label: 'الأعضاء', list: regulars },
     ].filter((g) => g.list.length > 0);
-  }, [members]);
+  }, [filteredMembers]);
+
+  const handleCopyUsername = async (uid: string, username: string) => {
+    try {
+      await navigator.clipboard.writeText(username);
+      setCopiedUid(uid);
+      window.setTimeout(() => {
+        setCopiedUid((cur) => (cur === uid ? null : cur));
+      }, 1500);
+    } catch {
+      // ignore
+    }
+  };
 
   return (
     <aside
       aria-label="أعضاء السيرفر"
-      className="custom-scroll hidden h-full w-[248px] shrink-0 overflow-y-auto border-r border-white/[0.06] bg-[#121214] px-2.5 py-4 xl:block"
+      className="custom-scroll fixed inset-y-0 left-0 z-40 flex h-full w-[264px] max-w-[85vw] shrink-0 flex-col overflow-y-auto border-r border-white/[0.06] bg-[#121214] px-3 py-3.5 shadow-2xl xl:static xl:z-auto xl:w-[248px] xl:max-w-none xl:rounded-[24px] xl:border xl:border-white/[0.06] xl:py-4 xl:shadow-none"
     >
+      <div className="mb-3 space-y-2 px-1">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[11px] font-bold text-[#94a3b8] tabular-nums">
+            متصل {onlineCount} / {members.length}
+          </div>
+          {onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="إغلاق قائمة الأعضاء"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#94a3b8] hover:bg-white/[0.08] hover:text-white xl:hidden"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-[#1b1b20] px-2.5 py-1.5 focus-within:border-[#5865f2]/60">
+          <Search className="h-3.5 w-3.5 shrink-0 text-[#64748b]" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="بحث عن عضو..."
+            className="w-full bg-transparent text-xs text-white placeholder-[#64748b] outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="مسح البحث"
+              className="text-[#64748b] hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {groups.length === 0 ? (
+        <div className="px-3 py-8 text-center text-xs text-[#64748b]">
+          لا يوجد أعضاء مطابقون لبحثك.
+        </div>
+      ) : (
       <div className="space-y-5">
         {groups.map((group) => (
           <section key={group.key}>
@@ -155,9 +235,21 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
                           </div>
 
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#94a3b8]">
-                            <span dir="ltr" className="truncate font-mono text-[10.5px]">
-                              @{member.username}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyUsername(member.uid, member.username)}
+                              title="نسخ اسم المستخدم"
+                              className="inline-flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-white/[0.06] hover:text-white"
+                            >
+                              <span dir="ltr" className="truncate font-mono text-[10.5px]">
+                                @{member.username}
+                              </span>
+                              {copiedUid === member.uid ? (
+                                <Check className="h-3 w-3 text-[#23a55a]" />
+                              ) : (
+                                <Copy className="h-2.5 w-2.5 opacity-60" />
+                              )}
+                            </button>
                             <span
                               className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                                 isSiteAdmin
@@ -246,6 +338,7 @@ export const MemberSidebar: React.FC<MemberSidebarProps> = ({
           </section>
         ))}
       </div>
+      )}
     </aside>
   );
 };

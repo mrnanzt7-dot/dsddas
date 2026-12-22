@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  Bold,
+  Check,
+  Code2,
+  Copy,
   Hash,
   Pencil,
   Pin,
@@ -15,8 +20,10 @@ import {
 import {
   ChannelDoc,
   ChannelMessageDoc,
+  formatDayDividerLabel,
   formatMessageTime,
   formatShortTime,
+  getMessageDayKey,
   LIMITS,
   MemberRole,
   REACTION_EMOJIS,
@@ -46,6 +53,7 @@ interface ChatAreaProps {
   ownedItems?: string[];
   themeClass?: string;
   onOpenShop?: () => void;
+  enterToSend?: boolean;
 }
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -64,6 +72,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   ownedItems = ['emoji_hi'],
   themeClass = 'bg-[#1a1a1e]',
   onOpenShop,
+  enterToSend = true,
 }) => {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -76,6 +85,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [showPins, setShowPins] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [showFormatBar, setShowFormatBar] = useState(false);
+  const feedRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
 
@@ -97,7 +111,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   }, [messages, searchQuery]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = feedRef.current;
+    const isNearBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 180;
+    if (isNearBottom) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [messages.length, channel.id]);
 
   useEffect(() => {
@@ -105,7 +123,52 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     setEditingId(null);
     setPickerForId(null);
     setSearchQuery('');
+    setShowScrollBottom(false);
+    try {
+      const saved = window.localStorage.getItem(`majlis_draft_ch_${channel.id}`) || '';
+      setDraft(saved);
+    } catch {
+      setDraft('');
+    }
   }, [channel.id]);
+
+  useEffect(() => {
+    try {
+      const key = `majlis_draft_ch_${channel.id}`;
+      if (draft.trim()) {
+        window.localStorage.setItem(key, draft);
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [channel.id, draft]);
+
+  useEffect(() => {
+    const ta = composerRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(ta.scrollHeight, 128)}px`;
+  }, [draft]);
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(msgId);
+      window.setTimeout(() => {
+        setCopiedId((cur) => (cur === msgId ? null : cur));
+      }, 1500);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    setShowScrollBottom(el.scrollHeight - el.scrollTop - el.clientHeight > 220);
+  };
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -148,11 +211,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   };
 
   return (
-    <div className={`flex min-w-0 flex-1 flex-col ${themeClass}`}>
+    <div className={`relative flex min-w-0 flex-1 flex-col overflow-hidden md:rounded-[24px] md:border md:border-white/[0.06] ${themeClass}`}>
       {/* Channel Top Bar */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-white/[0.06] bg-[#1a1a1e]/80 px-5 backdrop-blur-sm">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#5865f2]/15 text-[#a5b4fc]">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#5865f2]/15 text-[#a5b4fc]">
             <Hash className="h-4 w-4" />
           </span>
           <h1 className="truncate font-display text-[15px] font-bold text-[#f1f5f9] whitespace-nowrap shrink-0">
@@ -206,7 +269,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onClick={onToggleMemberList}
             title="قائمة الأعضاء"
             aria-label="قائمة الأعضاء"
-            className={`hidden h-8 w-8 items-center justify-center rounded-lg transition-colors xl:flex ${
+            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
               showMemberList
                 ? 'bg-[#2a2a2f] text-white'
                 : 'text-[#8b96ad] hover:bg-white/[0.06] hover:text-white'
@@ -277,7 +340,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       )}
 
       {/* Messages Feed */}
-      <div className="custom-scroll flex-1 overflow-y-auto px-5 py-5">
+      <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
+        className="custom-scroll relative flex-1 overflow-y-auto px-4 py-5 sm:px-5"
+      >
         {/* Channel Intro */}
         <div className="mb-6 border-b border-white/[0.06] pb-5">
           <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#5865f2]/15 text-[#a5b4fc] ring-1 ring-[#5865f2]/25">
@@ -315,7 +382,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               const prev = idx > 0 ? visibleMessages[idx - 1] : null;
               const prevTime = prev?.createdAt?.toMillis?.() || 0;
               const curTime = msg.createdAt?.toMillis?.() || 0;
+              const dayKey = getMessageDayKey(msg.createdAt);
+              const prevDayKey = prev ? getMessageDayKey(prev.createdAt) : '';
+              const showDayDivider = Boolean(dayKey && dayKey !== prevDayKey);
               const isGrouped =
+                !showDayDivider &&
                 Boolean(prev) &&
                 !msg.replyToId &&
                 prev?.authorId === msg.authorId &&
@@ -332,15 +403,24 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               })).filter((r) => r.users.length > 0);
 
               return (
+                <React.Fragment key={msg.id}>
+                {showDayDivider && (
+                  <div className="my-4 flex items-center gap-3 px-2" role="separator">
+                    <div className="h-px flex-1 bg-white/[0.08]" />
+                    <span className="shrink-0 text-[11px] font-semibold text-[#8b96ad]">
+                      {formatDayDividerLabel(msg.createdAt)}
+                    </span>
+                    <div className="h-px flex-1 bg-white/[0.08]" />
+                  </div>
+                )}
                 <div
-                  key={msg.id}
-                  className={`chat-msg-row group animate-message-in relative rounded-xl px-2.5 py-1 transition-colors hover:bg-[#181d2a] ${
+                  className={`chat-msg-row group animate-message-in relative rounded-2xl px-3 py-1 transition-colors hover:bg-[#181d2a] ${
                     isGrouped ? 'pt-0.5' : 'mt-3 pt-1.5'
                   } ${msg.pinned ? 'bg-[#5865f2]/[0.08] ring-1 ring-[#5865f2]/20' : ''}`}
                 >
-                  {/* Hover Action Bar */}
+                  {/* Hover / Focus Action Bar */}
                   {!isEditing && (
-                    <div className="pointer-events-none absolute -top-3.5 left-3 z-10 flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-[#202024] p-0.5 opacity-0 shadow-lg transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+                    <div className="pointer-events-none absolute -top-3.5 left-3 z-10 flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-[#202024] p-1 opacity-0 shadow-lg transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
                       <button
                         onClick={() =>
                           setPickerForId(pickerForId === msg.id ? null : msg.id)
@@ -358,6 +438,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         className="flex h-7 w-7 items-center justify-center rounded-md text-[#94a3b8] hover:bg-white/[0.08] hover:text-white"
                       >
                         <Reply className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleCopyMessage(msg.id, msg.content)}
+                        title="نسخ النص"
+                        aria-label="نسخ النص"
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-[#94a3b8] hover:bg-white/[0.08] hover:text-white"
+                      >
+                        {copiedId === msg.id ? (
+                          <Check className="h-3.5 w-3.5 text-[#23a55a]" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
                       </button>
                       {canModerate && (
                         <button
@@ -539,6 +631,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </div>
                   </div>
                 </div>
+                </React.Fragment>
               );
             })}
             <div ref={bottomRef} />
@@ -546,8 +639,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         )}
       </div>
 
+      {/* Scroll to Latest Button */}
+      {showScrollBottom && (
+        <button
+          type="button"
+          onClick={() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' })}
+          aria-label="الانتقال إلى آخر الرسائل"
+          className="absolute bottom-24 left-6 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/[0.12] bg-[#202024]/95 px-3 py-1.5 text-xs font-semibold text-[#f1f5f9] shadow-xl backdrop-blur-xs transition-transform hover:scale-105 hover:bg-[#5865f2]"
+        >
+          <ArrowDown className="h-3.5 w-3.5" />
+          <span>أحدث الرسائل</span>
+        </button>
+      )}
+
       {/* Composer */}
-      <div className="relative shrink-0 px-5 pt-1 pb-5">
+      <div className="relative shrink-0 px-4 pt-1 pb-4 sm:px-5 sm:pb-5">
         {emojiWarning && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[#da373c]/30 bg-[#da373c]/15 px-3 py-2 text-xs text-red-200">
             <span>{emojiWarning}</span>
@@ -583,10 +689,50 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         )}
 
+        {showFormatBar && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.06] bg-[#16161b] px-3 py-2 text-[11px] text-[#94a3b8]">
+            <button
+              type="button"
+              onClick={() => {
+                setDraft((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}**نص عريض** `);
+                composerRef.current?.focus();
+              }}
+              className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] px-2 py-1 text-[#e2e8f0] hover:bg-[#5865f2] hover:text-white"
+            >
+              <Bold className="h-3 w-3" />
+              <span>**عريض**</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}\`كود\` `);
+                composerRef.current?.focus();
+              }}
+              className="inline-flex items-center gap-1 rounded-md bg-white/[0.06] px-2 py-1 font-mono text-[#e2e8f0] hover:bg-[#5865f2] hover:text-white"
+            >
+              <Code2 className="h-3 w-3" />
+              <span>`كود`</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@`);
+                composerRef.current?.focus();
+              }}
+              className="rounded-md bg-white/[0.06] px-2 py-1 font-semibold text-[#c7d2fe] hover:bg-[#5865f2] hover:text-white"
+            >
+              @منشن
+            </button>
+            <span className="mr-auto hidden text-[10.5px] text-[#64748b] sm:inline">
+              الروابط تصبح قابلة للنقر تلقائياً
+            </span>
+          </div>
+        )}
+
         <form
           onSubmit={handleSubmit}
-          className={`flex items-end gap-2 border border-white/[0.08] bg-[#222226] px-3 py-2 transition-colors focus-within:border-[#5865f2]/50 ${
-            replyTo ? 'rounded-b-2xl' : 'rounded-2xl'
+          className={`flex items-end gap-2 border border-white/[0.08] bg-[#222226] px-3.5 py-2.5 transition-colors focus-within:border-[#5865f2]/50 ${
+            replyTo ? 'rounded-b-[24px]' : 'rounded-[24px]'
           }`}
         >
           <button
@@ -594,11 +740,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onClick={() => setShowEmojiPicker((v) => !v)}
             title="إيموجيات مجلس الخاصة"
             aria-label="إيموجيات مجلس الخاصة"
-            className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-white"
+            className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#949ba4] transition-colors hover:bg-white/[0.08] hover:text-white"
           >
             <SmilePlus className="h-4.5 w-4.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => setShowFormatBar((v) => !v)}
+            title="خيارات تنسيق النص"
+            aria-label="خيارات تنسيق النص"
+            className={`mb-0.5 hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors sm:flex ${
+              showFormatBar
+                ? 'bg-[#5865f2]/20 text-[#a5b4fc]'
+                : 'text-[#949ba4] hover:bg-white/[0.08] hover:text-white'
+            }`}
+          >
+            <Bold className="h-4 w-4" />
+          </button>
           <textarea
+            ref={composerRef}
             value={draft}
             onChange={(e) => {
               const val = e.target.value;
@@ -614,13 +774,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             rows={1}
             placeholder={`مراسلة #${channel.name}`}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (enterToSend && e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSubmit();
+              } else if (!enterToSend && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 handleSubmit();
               }
             }}
             className="max-h-32 flex-1 resize-none bg-transparent py-1.5 text-[14.5px] leading-relaxed text-[#f1f5f9] placeholder-[#64748b] outline-none"
           />
+          {draft.length > LIMITS.messageContentMax * 0.8 && (
+            <span
+              className={`mb-2 shrink-0 font-mono text-[10px] tabular-nums ${
+                draft.length >= LIMITS.messageContentMax ? 'text-red-400' : 'text-[#8b96ad]'
+              }`}
+            >
+              {LIMITS.messageContentMax - draft.length}
+            </span>
+          )}
           <button
             type="submit"
             disabled={!draft.trim() || sending}

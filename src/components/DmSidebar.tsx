@@ -33,6 +33,8 @@ interface DmSidebarProps {
   onToggleDeafen: () => void;
   onOpenProfileSettings: () => void;
   onOpenFindUser: () => void;
+  unreadThreadIds?: Set<string>;
+  onOpenQuickSwitcher?: () => void;
 }
 
 export const DmSidebar: React.FC<DmSidebarProps> = ({
@@ -52,6 +54,8 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
   onToggleDeafen,
   onOpenProfileSettings,
   onOpenFindUser,
+  unreadThreadIds,
+  onOpenQuickSwitcher,
 }) => {
   const { siteAdminUid, siteAdminLabel } = useSiteAdmin();
   const isSectionActive = (sec: HomeSection) => !activeThreadId && homeSection === sec;
@@ -59,16 +63,19 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
   return (
     <aside
       aria-label={tr(lang, 'friends')}
-      className="flex h-full w-[256px] max-w-[calc(100vw-72px)] shrink-0 flex-col border-l border-white/[0.06] bg-[var(--bg-sidebar)]"
+      className="flex h-full w-[256px] max-w-[calc(100vw-72px)] shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[var(--bg-sidebar)] md:rounded-[24px] md:border md:border-white/[0.06]"
     >
       {/* Top Search / Start Conversation button */}
-      <div className="shrink-0 p-2.5">
+      <div className="shrink-0 p-3 pb-2">
         <button
           type="button"
-          onClick={onOpenFindUser}
-          className="flex h-9 w-full items-center justify-center rounded-lg bg-[var(--bg-elevated)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
+          onClick={onOpenQuickSwitcher || onOpenFindUser}
+          className="flex h-9 w-full items-center justify-between gap-2 rounded-2xl bg-[var(--bg-elevated)] px-3.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)]"
         >
-          {tr(lang, 'searchOrStart')}
+          <span className="truncate">{tr(lang, 'searchOrStart')}</span>
+          <kbd className="hidden shrink-0 rounded-lg bg-black/25 px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline">
+            Ctrl+K
+          </kbd>
         </button>
       </div>
 
@@ -77,7 +84,7 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
         <button
           type="button"
           onClick={() => onSelectHomeSection('friends')}
-          className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+          className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors ${
             isSectionActive('friends')
               ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-body)]'
@@ -90,7 +97,7 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
         <button
           type="button"
           onClick={() => onSelectHomeSection('nitro')}
-          className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+          className={`flex w-full items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors ${
             isSectionActive('nitro')
               ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-body)]'
@@ -108,7 +115,7 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
         <button
           type="button"
           onClick={() => onSelectHomeSection('shop')}
-          className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+          className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors ${
             isSectionActive('shop')
               ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-body)]'
@@ -121,7 +128,7 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
         <button
           type="button"
           onClick={() => onSelectHomeSection('quests')}
-          className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition-all ${
+          className={`flex w-full items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-sm font-medium transition-all ${
             isSectionActive('quests')
               ? 'bg-gradient-to-l from-[#5b238a]/80 via-[#371f52]/80 to-[#242429] text-white ring-1 ring-[#a855f7]/35'
               : 'bg-gradient-to-l from-[#4b1f6f]/50 via-[#2a1d3d]/45 to-[#1b1b1f] text-[#f2f3f5] hover:from-[#5b238a]/70 hover:to-[#242429]'
@@ -168,16 +175,19 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
             const otherName = isA ? thread.userBName : thread.userAName;
             const otherAvatar = isA ? thread.userBAvatar : thread.userAAvatar;
             const isActive = activeThreadId === thread.id;
+            const isUnread = !isActive && Boolean(unreadThreadIds?.has(thread.id));
             const isOtherAdmin = Boolean(siteAdminUid && otherId === siteAdminUid);
 
             return (
               <button
                 key={thread.id}
                 onClick={() => onSelectThread(thread.id)}
-                className={`group relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-right transition-colors focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
+                className={`group relative flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-2 text-right transition-colors focus-visible:outline-2 focus-visible:outline-[#5865f2] ${
                   isActive
                     ? 'bg-[var(--bg-active)] text-[var(--text-primary)]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-body)]'
+                    : isUnread
+                      ? 'bg-[#5865f2]/[0.08] text-white hover:bg-[#5865f2]/[0.14]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-body)]'
                 }`}
               >
                 <Avatar
@@ -188,12 +198,33 @@ export const DmSidebar: React.FC<DmSidebarProps> = ({
                   ringColor="border-[#121214]"
                   isAdmin={isOtherAdmin}
                 />
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <span className={`truncate text-sm font-medium ${isOtherAdmin ? 'text-amber-200' : ''}`}>
-                    {otherName}
-                  </span>
-                  {isOtherAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`truncate text-sm ${
+                        isUnread ? 'font-bold text-white' : 'font-medium'
+                      } ${isOtherAdmin ? 'text-amber-200' : ''}`}
+                    >
+                      {otherName}
+                    </span>
+                    {isOtherAdmin && <AdminCrownBadge label={siteAdminLabel} compact />}
+                  </div>
+                  {thread.lastMessageText && (
+                    <div
+                      className={`truncate text-[11px] ${
+                        isUnread ? 'font-medium text-[#cbd5e1]' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {thread.lastMessageText}
+                    </div>
+                  )}
                 </div>
+                {isUnread && (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full bg-[#5865f2]"
+                    aria-label="رسائل غير مقروءة"
+                  />
+                )}
               </button>
             );
           })

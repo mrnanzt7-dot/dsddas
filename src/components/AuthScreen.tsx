@@ -9,6 +9,7 @@ import {
   Phone,
   ShieldCheck,
   UserPlus,
+  Video,
 } from 'lucide-react';
 import { LIMITS } from '../types/chat';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -164,6 +165,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const activeError = localError || error;
+
+  const passwordStrength = (() => {
+    if (!password) return null;
+    let score = 0;
+    if (password.length >= 6) score += 1;
+    if (password.length >= 10) score += 1;
+    if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
+    if (/\d/.test(password)) score += 1;
+    if (/[^a-zA-Z0-9]/.test(password)) score += 1;
+    if (score <= 1) return { label: 'ضعيفة', width: 'w-1/4', color: 'bg-red-500', text: 'text-red-400' };
+    if (score <= 2) return { label: 'متوسطة', width: 'w-2/4', color: 'bg-amber-400', text: 'text-amber-300' };
+    if (score <= 3) return { label: 'جيدة', width: 'w-3/4', color: 'bg-[#5865f2]', text: 'text-[#a5b4fc]' };
+    return { label: 'قوية', width: 'w-full', color: 'bg-[#23a55a]', text: 'text-[#6ee7b7]' };
+  })();
 
   return (
     <div
@@ -457,6 +472,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                {mode === 'register' && passwordStrength && (
+                  <div className="mt-2 flex items-center gap-2.5">
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                      <div
+                        className={`h-full rounded-full transition-all duration-200 ${passwordStrength.width} ${passwordStrength.color}`}
+                      />
+                    </div>
+                    <span className={`text-[11px] font-semibold ${passwordStrength.text}`}>
+                      {passwordStrength.label}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {mode === 'register' && (
@@ -510,10 +537,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </div>
 
         {/* Quiet Feature Strip */}
-        <div className="mt-6 flex items-center justify-center gap-5 text-[11px] text-[#5f6982]">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-4 text-[11px] text-[#5f6982]">
           <span className="inline-flex items-center gap-1.5">
             <MessageCircle className="h-3.5 w-3.5 text-[#818cf8]" />
             رسائل خاصة
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Video className="h-3.5 w-3.5 text-[#818cf8]" />
+            مكالمات فيديو
           </span>
           <span className="inline-flex items-center gap-1.5">
             <MonitorUp className="h-3.5 w-3.5 text-[#818cf8]" />
